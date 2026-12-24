@@ -7,7 +7,8 @@ An add-on for [The OldOS Project](https://github.com/zzanehip/The-OldOS-Project)
 - **Messages:** send and receive texts inside OldOS, once you set up the two shortcuts below. Sending uses iMessage when it can.
 - **YouTube account:** your subscriptions, playlists, liked videos and uploads.
 - **Home Screen apps:** Safari's Add to Home Screen, and real App Store apps installed without leaving OldOS. Hold an icon and tap the X to delete it.
-- **Alerts:** banners for low battery and upcoming calendar events, plus OldOS's own clock alarms and timers.
+- **iOS 4 pop-ups:** new texts, low battery and calendar events show up as the blue box from iOS 4, on the lock screen too. Other apps' notifications can as well, with a shortcut.
+- **Unread counts:** a red number on Messages and Mail.
 - **Weather:** a page for your current location.
 - **Settings:** the name of your Wi-Fi network.
 - **Contacts:** updates when a contact changes on the phone.
@@ -91,6 +92,35 @@ On iOS 27 one shortcut can hold several triggers, and OldOS ignores duplicates.
 
 This misses only texts with no space from people who aren't in trigger 2. On iOS 26, make a separate automation for each trigger and choose Run Immediately.
 
+## Show notifications as iOS 4 pop-ups
+
+New texts pop up in OldOS as soon as the shortcut above delivers them. **Reply** opens the conversation. Texts that arrive while OldOS is closed pop up the next time you open it.
+
+### Hide Apple's own banners while you're in OldOS
+
+1. In the real Settings app, open **Focus**, tap **+** and choose **Custom**. Name it OldOS.
+2. Under **Apps**, allow notifications from **OldOS Plus** only. Under **People**, allow calls from anyone you want to get through.
+3. Tap **Add Schedule** > **App** and choose **OldOS Plus**.
+
+The Focus turns on when you open OldOS and off when you leave, so your normal banners come back.
+
+### Show Instagram, Discord and other apps
+
+Needs iOS 27 and the real app installed, with its notifications on.
+
+1. In Shortcuts, tap Library > Automation > **+**, then Automation > **Notification**.
+2. Choose the apps. **Leave out OldOS Plus and Messages.** Don't add a filter.
+3. Turn **Confirm Before Run** and **Notify** off.
+4. Add the action **Show Notification in OldOS**. For each box, choose Notification, then tap it and pick the matching part:
+   - App: **App**
+   - Title: **Title**
+   - Subtitle: **Subtitle**
+   - Message: **Body**
+
+If the action isn't listed, open OldOS once, then restart the iPhone.
+
+**View** opens the app's icon in OldOS if it has one, and otherwise the real app.
+
 ## Sign in to YouTube
 
 Google only lets an app sign you in with a client ID. It's free, and you make it once at [console.cloud.google.com](https://console.cloud.google.com).
@@ -120,5 +150,5 @@ Open Settings > Wi-Fi in OldOS. A line under the network says what's missing.
 
 - Old conversations can't be imported, because iOS doesn't let any app read your message history.
 - Group texts land in the thread of whoever sent them. Photos and reactions may not come through.
-- iOS doesn't let any app read other apps' notifications.
+- iOS doesn't let an app read other apps' notifications directly, so they reach OldOS only through the shortcut, and only while OldOS is open.
 - Mail can't sign in to Google in this build. OldOS's public source leaves out the developer's Google key.
