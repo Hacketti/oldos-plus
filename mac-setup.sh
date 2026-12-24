@@ -19,6 +19,10 @@ build() {
     CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" > build.log 2>&1
 }
 
+ios_missing() {
+  grep -qE 'is not installed\. Please download|No available simulator runtimes' build.log
+}
+
 make_ipa() {
   local app
   app="$(find .check/Build/Products/Release-iphoneos -maxdepth 1 -name '*.app' | head -1)"
@@ -38,7 +42,7 @@ make_ipa() {
 
 main() {
   local xcode version team=""
-  xcode="$(ls -d /Applications/Xcode*.app 2>/dev/null | head -1 || true)"
+  xcode="$(ls -d "${APPS:-/Applications}"/Xcode*.app 2>/dev/null | head -1 || true)"
   if [ -z "$xcode" ]; then
     echo "Xcode isn't installed yet. Get it from the Mac App Store, open it once, then run this again."
     exit 1
@@ -80,11 +84,24 @@ main() {
   echo "Building. The first time takes a while, and it's normal to see nothing here..."
   local ok=0
   build && ok=1
-  if [ "$ok" = 0 ] && grep -qE 'is not installed\. Please download|No available simulator runtimes' build.log; then
-    echo "Xcode still needs its iOS part. Downloading it now. It's several gigabytes..."
-    if ! xcodebuild -downloadPlatform iOS; then
+  if [ "$ok" = 0 ] && ios_missing; then
+    # It may already be downloaded and only need switching on, for example after an interrupted install.
+    echo "Looking for Xcode's iOS part..."
+    xcrun simctl runtime scan-and-mount >/dev/null 2>&1 || true
+    sleep 5
+    build && ok=1
+  fi
+  if [ "$ok" = 0 ] && ios_missing; then
+    echo "Downloading Xcode's iOS part now. It's several gigabytes..."
+    if ! xcodebuild -downloadPlatform iOS 2>&1 | tee download.log; then
       echo
-      echo "That download didn't work. In Xcode, open Settings > Components, click Get next to iOS, then run this again."
+      if grep -q 'Duplicate of' download.log; then
+        echo "Your Mac already has the iOS part but can't switch it on. Restart the Mac and run this again."
+        echo "If you see this a second time, paste these lines to Claude:"
+        xcrun simctl runtime list || true
+      else
+        echo "That download didn't work. In Xcode, open Settings > Components, click Get next to iOS, then run this again."
+      fi
       exit 1
     fi
     echo "Building again..."
