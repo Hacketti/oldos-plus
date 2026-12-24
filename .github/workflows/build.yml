@@ -56,6 +56,8 @@ jobs:
             > build.log 2>&1 || {
               grep -E 'error:|BUILD FAILED' build.log | sort -u | head -60 | tee errors.txt
               { echo '### Build errors'; echo '```'; cat errors.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+              # Also attach them to the run, where they can be read without downloading the log.
+              head -10 errors.txt | sed "s#$PWD/src/##g; s#^#::error::#"
               exit 1
             }
           tail -3 build.log
