@@ -409,7 +409,7 @@ index 3e8bc0b..f708a94 100644
  	<string>To record your audio while filming a video in OldOS, please in enable microphone access.</string>
  	<key>NSPhotoLibraryAddUsageDescription</key>
 diff --git a/OldOS/OldOS/Messages.swift b/OldOS/OldOS/Messages.swift
-index 5009748..2c77d2e 100644
+index 5009748..c0402c8 100644
 --- a/OldOS/OldOS/Messages.swift
 +++ b/OldOS/OldOS/Messages.swift
 @@ -8,57 +8,134 @@
@@ -608,7 +608,7 @@ index 5009748..2c77d2e 100644
              }
              
          }
-@@ -93,3 +173,1537 @@ struct Messages_Previews: PreviewProvider {
+@@ -93,3 +173,1603 @@ struct Messages_Previews: PreviewProvider {
          Messages()
      }
  }
@@ -1697,7 +1697,16 @@ index 5009748..2c77d2e 100644
 +    var id: String
 +    var address: String
 +    var storeAddress: String?
++    /// Looked up from Apple the first time the real app is opened.
++    var bundleID: String?
 +    var opensInside: Bool { storeAddress == nil }
++    var storeNumber: Int? { storeAddress?.components(separatedBy: "/id").last.flatMap { Int($0) } }
++
++    /// Apple's lookup answer for one app.
++    static func bundleID(from data: Data) -> String? {
++        struct Answer: Decodable { struct Result: Decodable { var bundleId: String? }; var results: [Result] }
++        return (try? JSONDecoder().decode(Answer.self, from: data))?.results.first?.bundleId
++    }
 +}
 +
 +struct OldOSAppChoice: Equatable {
@@ -1719,12 +1728,15 @@ index 5009748..2c77d2e 100644
 +    private var icons: [String: UIImage] = [:]
 +    private var webViews: [String: WKWebView] = [:]
 +    private let key = "OldOS.InstalledApps.v1"
++    /// How often OldOS has left the screen, which shows whether a real app really opened.
++    private var departures = 0
 +
 +    private init() {
 +        if let data = UserDefaults.standard.data(forKey: key),
 +           let saved = try? JSONDecoder().decode([OldOSInstalledApp].self, from: data) {
 +            apps = saved
 +        }
++        _ = NotificationCenter.default.addObserver(forName: UIApplication.willResignActiveNotification, object: nil, queue: .main) { [weak self] _ in self?.departures += 1 }
 +    }
 +
 +    func contains(_ name: String) -> Bool { apps.contains { $0.id == name } }
@@ -1851,11 +1863,47 @@ index 5009748..2c77d2e 100644
 +    /// Returns true when the icon belongs to a real iPhone app, which iOS then opens outside OldOS.
 +    func openExternally(_ name: String) -> Bool {
 +        guard let item = apps.first(where: { $0.id == name }), let store = item.storeAddress else { return false }
-+        guard let url = URL(string: item.address) else { return true }
++        guard item.address != store, let url = URL(string: item.address) else {
++            openInstalled(item)
++            return true
++        }
 +        UIApplication.shared.open(url, options: [:]) { opened in
-+            if !opened, item.address != store, let fallback = URL(string: store) { UIApplication.shared.open(fallback) }
++            if !opened { self.openInstalled(item) }
 +        }
 +        return true
++    }
++
++    /// Opens an app that has no known link. If iOS won't, Apple's card with its Open or Get button comes up inside OldOS.
++    private func openInstalled(_ item: OldOSInstalledApp) {
++        guard let number = item.storeNumber else { return }
++        findBundleID(of: item, number: number) { bundleID in
++            let before = self.departures
++            guard let bundleID, OldOSAppLauncher.open(bundleID) else {
++                OldOSStoreInstaller.shared.show(number)
++                return
++            }
++            // iOS can say yes and still stay where it is.
++            DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
++                if self.departures == before { OldOSStoreInstaller.shared.show(number) }
++            }
++        }
++    }
++
++    private func findBundleID(of item: OldOSInstalledApp, number: Int, completion: @escaping (String?) -> Void) {
++        if let known = item.bundleID { return completion(known) }
++        guard let url = URL(string: "https://itunes.apple.com/lookup?id=\(number)") else { return completion(nil) }
++        var request = URLRequest(url: url)
++        request.timeoutInterval = 6
++        URLSession.shared.dataTask(with: request) { data, _, _ in
++            let found = data.flatMap { OldOSInstalledApp.bundleID(from: $0) }
++            DispatchQueue.main.async {
++                if let found, let index = self.apps.firstIndex(where: { $0.id == item.id }) {
++                    self.apps[index].bundleID = found
++                    self.persist()
++                }
++                completion(found)
++            }
++        }.resume()
 +    }
 +
 +    /// True when a tap on this icon stays in OldOS.
@@ -1873,7 +1921,7 @@ index 5009748..2c77d2e 100644
 +        return OldOSInstalledApps.launchAddress(for: name).map { .link($0) }
 +    }
 +
-+    /// If a guess here is wrong, openExternally falls back to the App Store page, which has an Open button.
++    /// If a guess here is wrong, openExternally opens the app by its bundle ID instead.
 +    private static func launchAddress(for name: String) -> String? {
 +        let known = [
 +            "instagram": "instagram://", "youtube": "youtube://", "spotify": "spotify://", "facebook": "fb://",
@@ -2009,6 +2057,24 @@ index 5009748..2c77d2e 100644
 +}
 +
 +/// Installs real App Store apps without leaving OldOS, using Apple's own install banner.
++/// Asks iOS to open an installed app by its bundle ID. Apple doesn't offer this call to App Store apps, but an app you install yourself
++/// can try it. It's looked up while running, so OldOS keeps working if a later iOS drops it.
++enum OldOSAppLauncher {
++    private typealias Getter = @convention(c) (AnyObject, Selector) -> AnyObject?
++    private typealias Opener = @convention(c) (AnyObject, Selector, NSString) -> Bool
++
++    static func open(_ bundleID: String) -> Bool {
++        let shared = NSSelectorFromString("defaultWorkspace")
++        let launch = NSSelectorFromString("openApplicationWithBundleID:")
++        guard let type: AnyClass = NSClassFromString("LSApplicationWorkspace"),
++              let getter = class_getClassMethod(type, shared),
++              let opener = class_getInstanceMethod(type, launch) else { return false }
++        let workspace = unsafeBitCast(method_getImplementation(getter), to: Getter.self)(type as AnyObject, shared)
++        guard let workspace else { return false }
++        return unsafeBitCast(method_getImplementation(opener), to: Opener.self)(workspace, launch, bundleID as NSString)
++    }
++}
++
 +final class OldOSStoreInstaller: NSObject, SKOverlayDelegate, SKStoreProductViewControllerDelegate {
 +    static let shared = OldOSStoreInstaller()
 +    private var overlay: SKOverlay?

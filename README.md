@@ -48,7 +48,7 @@ Open `OldOS-Plus.ipa` in Sideloadly and sign it with your paid developer account
 Tap an app's price in OldOS's App Store. If the app has a good website, such as Instagram, Discord or Reddit, OldOS asks which you want:
 
 - **Inside OldOS** runs the website full screen in OldOS, and you sign in there.
-- **Real App** installs the App Store version. It always opens outside OldOS, because iOS runs App Store apps only as themselves.
+- **Real App** installs the App Store version. It always opens outside OldOS, because iOS runs App Store apps only as themselves. Tapping its icon opens the app directly. If iOS doesn't allow that, a card with an **Open** button comes up in OldOS.
 
 Tap the price again to switch. To land back in OldOS whenever you leave a real app, make this shortcut:
 
