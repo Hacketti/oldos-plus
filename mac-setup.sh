@@ -1,6 +1,7 @@
 #!/bin/bash
 # Gets OldOS Plus ready to install from this Mac: downloads OldOS, adds the new features,
-# checks that it compiles, and opens it in Xcode.
+# builds it, and leaves an .ipa file plus the Xcode project in ~/OldOS-Plus.
+# Running it again updates that folder in place.
 set -euo pipefail
 
 REPO="Hacketti/oldos-plus"
@@ -9,56 +10,112 @@ COMMIT="7792e45f2c2bf12d9b2112b68b526072794627e2"
 FOLDER="$HOME/OldOS-Plus"
 PATCH_URL="${PATCH_URL:-https://raw.githubusercontent.com/$REPO/main/oldos-plus.patch}"
 SOURCE_URL="${SOURCE_URL:-https://codeload.github.com/zzanehip/The-OldOS-Project/tar.gz/$COMMIT}"
-
-XCODE="$(ls -d /Applications/Xcode*.app 2>/dev/null | head -1 || true)"
-if [ -z "$XCODE" ]; then
-  echo "Xcode isn't installed yet. Get it from the Mac App Store, open it once, then run this again."
-  exit 1
-fi
-case "$(xcode-select -p 2>/dev/null || true)" in
-  *Xcode*.app*) ;;
-  *) export DEVELOPER_DIR="$XCODE/Contents/Developer" ;;
-esac
-if ! xcodebuild -version >/dev/null 2>&1 || ! xcodebuild -checkFirstLaunchStatus >/dev/null 2>&1; then
-  echo "Open Xcode once, accept its terms and let it install the iOS part. Then run this again."
-  exit 1
-fi
-xcodebuild -version
-
-if [ -e "$FOLDER" ]; then
-  OLD="$FOLDER-old-$(date +%Y%m%d-%H%M%S)"
-  mv "$FOLDER" "$OLD"
-  echo "Your earlier copy is now at $OLD"
-fi
-mkdir "$FOLDER"
-cd "$FOLDER"
-
-echo "Downloading OldOS (174 MB)..."
-curl -fL --retry 3 --progress-bar -o source.tar.gz "$SOURCE_URL"
-tar xzf source.tar.gz --strip-components 1
-rm source.tar.gz
-
-echo "Adding the new features..."
-curl -fsSL --retry 3 -o oldos-plus.patch "$PATCH_URL"
-patch -p1 --batch < oldos-plus.patch >/dev/null
-
 PROJECT="OldOS/OldOS.xcodeproj/project.pbxproj"
-APP_ID="$APP_ID" perl -pi -e 's/com\.zrc\.mbudgetbuddy/$ENV{APP_ID}/g; s/DEVELOPMENT_TEAM = \w+;/DEVELOPMENT_TEAM = "";/g' "$PROJECT"
 
-echo "Checking that it builds. The first time takes a while, and it's normal to see nothing here..."
-if xcodebuild build -project OldOS/OldOS.xcodeproj -scheme OldOS -configuration Release \
-     -destination 'generic/platform=iOS' -derivedDataPath .check \
-     -skipPackagePluginValidation -skipMacroValidation COMPILER_INDEX_STORE_ENABLE=NO \
-     CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" > build.log 2>&1; then
+build() {
+  xcodebuild build -project OldOS/OldOS.xcodeproj -scheme OldOS -configuration Release \
+    -destination 'generic/platform=iOS' -derivedDataPath .check \
+    -skipPackagePluginValidation -skipMacroValidation COMPILER_INDEX_STORE_ENABLE=NO \
+    CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" > build.log 2>&1
+}
+
+make_ipa() {
+  local app
+  app="$(find .check/Build/Products/Release-iphoneos -maxdepth 1 -name '*.app' | head -1)"
+  [ -n "$app" ] || return 1
+  rm -rf Payload OldOS-Plus.ipa
+  mkdir Payload
+  cp -R "$app" Payload/
+  app="Payload/$(basename "$app")"
+  # A placeholder signature, so the signing tool can see that OldOS wants the Wi-Fi name permission.
+  if [ -d "$app/Frameworks" ]; then
+    find "$app/Frameworks" -maxdepth 1 \( -name '*.framework' -o -name '*.dylib' \) -exec codesign --force --sign - {} \; >> build.log 2>&1
+  fi
+  codesign --force --sign - --entitlements OldOS/OldOS/OldOS.entitlements "$app" >> build.log 2>&1
+  zip -qry OldOS-Plus.ipa Payload
+  rm -rf Payload
+}
+
+main() {
+  local xcode version team=""
+  xcode="$(ls -d /Applications/Xcode*.app 2>/dev/null | head -1 || true)"
+  if [ -z "$xcode" ]; then
+    echo "Xcode isn't installed yet. Get it from the Mac App Store, open it once, then run this again."
+    exit 1
+  fi
+  case "$(xcode-select -p 2>/dev/null || true)" in
+    *Xcode*.app*) ;;
+    *) export DEVELOPER_DIR="$xcode/Contents/Developer" ;;
+  esac
+  if ! xcodebuild -version >/dev/null 2>&1 || ! xcodebuild -checkFirstLaunchStatus >/dev/null 2>&1; then
+    echo "Open Xcode once and accept its terms. Then run this again."
+    exit 1
+  fi
+  version="$(xcodebuild -version | head -1 | awk '{print $2}')"
+  echo "Using Xcode $version on macOS $(sw_vers -productVersion) ($(uname -m))"
+
+  if [ -e "$FOLDER" ] && [ ! -f "$FOLDER/oldos-plus.patch" ]; then
+    echo "There's already something else at $FOLDER. Rename that folder, then run this again."
+    exit 1
+  fi
+  mkdir -p "$FOLDER"
+  cd "$FOLDER"
+  # Keep the signing team you picked in Xcode last time.
+  if [ -f "$PROJECT" ]; then
+    team="$(grep -oE 'DEVELOPMENT_TEAM = [A-Z0-9]{10};' "$PROJECT" | awk '{print $3}' | tr -d ';' | head -1 || true)"
+  fi
+
+  if [ ! -f "source-$COMMIT.tar.gz" ]; then
+    echo "Downloading OldOS (174 MB)..."
+    curl -fL --retry 3 --progress-bar -o download.tmp "$SOURCE_URL"
+    mv download.tmp "source-$COMMIT.tar.gz"
+  fi
+  tar xzf "source-$COMMIT.tar.gz" --strip-components 1
+
+  echo "Adding the new features..."
+  curl -fsSL --retry 3 -o oldos-plus.patch "$PATCH_URL"
+  patch -p1 --batch < oldos-plus.patch >/dev/null
+  APP_ID="$APP_ID" TEAM="$team" perl -pi -e 's/com\.zrc\.mbudgetbuddy/$ENV{APP_ID}/g; s/DEVELOPMENT_TEAM = \w+;/"DEVELOPMENT_TEAM = " . ($ENV{TEAM} || "\"\"") . ";"/ge' "$PROJECT"
+
+  echo "Building. The first time takes a while, and it's normal to see nothing here..."
+  local ok=0
+  build && ok=1
+  if [ "$ok" = 0 ] && grep -qE 'is not installed\. Please download|No available simulator runtimes' build.log; then
+    echo "Xcode still needs its iOS part. Downloading it now. It's several gigabytes..."
+    if ! xcodebuild -downloadPlatform iOS; then
+      echo
+      echo "That download didn't work. In Xcode, open Settings > Components, click Get next to iOS, then run this again."
+      exit 1
+    fi
+    echo "Building again..."
+    build && ok=1
+  fi
+
+  if [ "$ok" = 0 ]; then
+    echo
+    echo "It didn't build yet. Copy everything between the lines and paste it to Claude:"
+    echo "--------------------------------------------------"
+    echo "Xcode $version, macOS $(sw_vers -productVersion), $(uname -m)"
+    if grep -qE 'error:' build.log; then
+      grep -E 'error:' build.log | sed "s#$FOLDER/##g" | sort -u | head -40
+    else
+      tail -15 build.log
+    fi
+    echo "--------------------------------------------------"
+    exit 1
+  fi
+
+  make_ipa
   echo
-  echo "It builds. Opening it in Xcode..."
-  open OldOS/OldOS.xcodeproj
-else
-  echo
-  echo "It didn't build yet. Copy everything between the lines and paste it to Claude:"
-  echo "--------------------------------------------------"
-  grep -E 'error:' build.log | sed "s#$FOLDER/##g" | sort -u | head -40 || true
-  grep -qE 'error:' build.log || tail -15 build.log
-  echo "--------------------------------------------------"
-  exit 1
-fi
+  echo "It works. Your app is OldOS-Plus.ipa in the OldOS-Plus folder in your home folder."
+  if [ "${version%%.*}" -ge 27 ]; then
+    echo "Opening the project in Xcode, so you can install it from there."
+    open OldOS/OldOS.xcodeproj
+  else
+    echo "This Xcode is older than iOS 27, so install the .ipa with Sideloadly instead of Xcode."
+    open -R OldOS-Plus.ipa
+  fi
+}
+
+# Nothing below may read the script itself when it arrives through a pipe.
+main "$@" </dev/null

@@ -22,8 +22,11 @@ YouTube, Clock and Calculator come from OldOS's own latest source.
    curl -fsSL https://raw.githubusercontent.com/Hacketti/oldos-plus/main/mac-setup.sh | bash
    ```
 
-3. When Xcode opens, click the blue **OldOS** project at the top left, choose the **OldOS** target, then **Signing & Capabilities**, and pick your paid team.
-4. Plug in the iPhone, choose it at the top of the window, and press the play button.
+3. The script leaves `OldOS-Plus.ipa` in the `OldOS-Plus` folder in your home folder.
+   - **Xcode older than your iPhone's iOS:** install the `.ipa` with Sideloadly, signed with your paid developer account.
+   - **Xcode as new as your iPhone's iOS:** the project opens in Xcode. Choose the **OldOS** target, then **Signing & Capabilities**, pick your paid team, plug in the iPhone and press the play button.
+
+Run the same line again whenever the code changes.
 
 ## Build it without a Mac
 
