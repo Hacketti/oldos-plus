@@ -300,10 +300,19 @@ index 24d01f2..62d29e8 100644
                          VStack {
                              HStack {
 diff --git a/OldOS/OldOS/Info.plist b/OldOS/OldOS/Info.plist
-index 3e8bc0b..13a63c8 100644
+index 3e8bc0b..f708a94 100644
 --- a/OldOS/OldOS/Info.plist
 +++ b/OldOS/OldOS/Info.plist
-@@ -42,16 +42,20 @@
+@@ -20,6 +20,8 @@
+ 	<string>$(PRODUCT_BUNDLE_PACKAGE_TYPE)</string>
+ 	<key>CFBundleShortVersionString</key>
+ 	<string>$(MARKETING_VERSION)</string>
++	<key>CFBundleDisplayName</key>
++	<string>OldOS Plus</string>
+ 	<key>CFBundleURLTypes</key>
+ 	<array>
+ 		<dict>
+@@ -42,16 +44,20 @@
  	</dict>
  	<key>NSAppleMusicUsageDescription</key>
  	<string>To view, play, and experience your music in OldOS, please enable access to your music library. </string>

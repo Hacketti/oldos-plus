@@ -13,7 +13,19 @@ An add-on for [The OldOS Project](https://github.com/zzanehip/The-OldOS-Project)
 
 YouTube, Clock and Calculator come from OldOS's own latest source.
 
-## Build it
+## Install from a Mac (easiest)
+
+1. Install Xcode from the Mac App Store. Open it once and let it install the iOS part.
+2. In Terminal, run:
+
+   ```
+   curl -fsSL https://raw.githubusercontent.com/Hacketti/oldos-plus/main/mac-setup.sh | bash
+   ```
+
+3. When Xcode opens, click the blue **OldOS** project at the top left, choose the **OldOS** target, then **Signing & Capabilities**, and pick your paid team.
+4. Plug in the iPhone, choose it at the top of the window, and press the play button.
+
+## Build it without a Mac
 
 1. Open the **Actions** tab and choose **Build OldOS Plus**.
 2. Click **Run workflow** if it hasn't started.
@@ -22,7 +34,7 @@ YouTube, Clock and Calculator come from OldOS's own latest source.
 
 If it has a red X, the errors are listed on the run's page.
 
-## Install it
+## Install that build
 
 Open `OldOS-Plus.ipa` in Sideloadly and sign it with your paid developer account.
 
