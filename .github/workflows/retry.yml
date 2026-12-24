@@ -1,0 +1,28 @@
+name: Retry when GitHub has no free Mac
+
+on:
+  workflow_run:
+    workflows: [Build OldOS Plus]
+    types: [completed]
+
+permissions:
+  actions: write
+  contents: read
+
+jobs:
+  retry:
+    if: github.event.workflow_run.conclusion != 'success' && github.event.workflow_run.run_attempt < 12
+    runs-on: ubuntu-latest
+    steps:
+      - name: Start the build again if no Mac ever picked it up
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN: ${{ github.event.workflow_run.id }}
+          SHA: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          ran=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN/jobs?filter=latest" -q '[.jobs[] | select((.steps | length) > 0)] | length')
+          newest=$(gh api "repos/$GITHUB_REPOSITORY/commits/main" -q .sha)
+          if [ "$ran" != "0" ]; then echo "The build ran, so this isn't a missing Mac."; exit 0; fi
+          if [ "$newest" != "$SHA" ]; then echo "There is newer code, so this run no longer matters."; exit 0; fi
+          sleep 120
+          gh run rerun "$RUN" --repo "$GITHUB_REPOSITORY"

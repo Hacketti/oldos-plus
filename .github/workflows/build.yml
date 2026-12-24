@@ -14,8 +14,13 @@ env:
 
 jobs:
   build:
-    runs-on: macos-26
-    timeout-minutes: 120
+    # Two kinds of Mac, because GitHub often runs out of one. Either one makes the same app.
+    strategy:
+      fail-fast: false
+      matrix:
+        mac: [macos-26, macos-26-intel]
+    runs-on: ${{ matrix.mac }}
+    timeout-minutes: 150
     steps:
       - uses: actions/checkout@v4
 
@@ -76,10 +81,11 @@ jobs:
           name: OldOS-Plus
           path: OldOS-Plus.ipa
           if-no-files-found: error
+          overwrite: true
 
       - if: failure()
         uses: actions/upload-artifact@v4
         with:
-          name: build-log
+          name: build-log-${{ matrix.mac }}
           path: build.log
           if-no-files-found: ignore
