@@ -328,14 +328,15 @@ index 3e8bc0b..13a63c8 100644
  	<string>To record your audio while filming a video in OldOS, please in enable microphone access.</string>
  	<key>NSPhotoLibraryAddUsageDescription</key>
 diff --git a/OldOS/OldOS/Messages.swift b/OldOS/OldOS/Messages.swift
-index 5009748..ab9b5b6 100644
+index 5009748..a9d40d3 100644
 --- a/OldOS/OldOS/Messages.swift
 +++ b/OldOS/OldOS/Messages.swift
-@@ -8,64 +8,117 @@
+@@ -8,64 +8,119 @@
  //Messages, Calendar, Youtube, and Mail are all coming soon. I have my own private version of these which I am currently working on, but decided to include the public version here.
  
  import SwiftUI
 +import UIKit
++import AppIntents
 +import Contacts
 +import MessageUI
 +import EventKit
@@ -438,7 +439,7 @@ index 5009748..ab9b5b6 100644
 +        ScrollView {
 +            VStack(spacing: 0) {
 +                if store.conversations.isEmpty {
-+                    Text("Tap the button at the top right to write a message. Messages you send from OldOS are listed here.")
++                    Text("Tap the button at the top right to write a message. Texts you send from OldOS are listed here. New texts also appear once you set up the automation in Shortcuts.")
 +                        .font(.custom("Helvetica Neue Regular", fixedSize: 15)).foregroundColor(.gray)
 +                        .multilineTextAlignment(.center).padding(30)
 +                }
@@ -455,6 +456,7 @@ index 5009748..ab9b5b6 100644
 +                        }) {
 +                            VStack(alignment: .leading, spacing: 2) {
 +                                HStack {
++                                    if conversation.unread { Circle().fill(Color(red: 36/255, green: 112/255, blue: 216/255)).frame(width: 10, height: 10) }
 +                                    Text(conversation.name).font(.custom("Helvetica Neue Bold", fixedSize: 17)).foregroundColor(.black).lineLimit(1)
 +                                    Spacer()
 +                                    Text(short_date(conversation.messages.last?.date)).font(.custom("Helvetica Neue Regular", fixedSize: 13)).foregroundColor(Color(red: 36/255, green: 112/255, blue: 216/255))
@@ -486,7 +488,7 @@ index 5009748..ab9b5b6 100644
      var body :some View {
          ZStack {
              LinearGradient(gradient: Gradient(stops: [.init(color:Color(red: 180/255, green: 191/255, blue: 205/255), location: 0.0), .init(color:Color(red: 136/255, green: 155/255, blue: 179/255), location: 0.49), .init(color:Color(red: 128/255, green: 149/255, blue: 175/255), location: 0.49), .init(color:Color(red: 110/255, green: 133/255, blue: 162/255), location: 1.0)]), startPoint: .top, endPoint: .bottom).border_bottom(width: 1, edges: [.bottom], color: Color(red: 45/255, green: 48/255, blue: 51/255)).innerShadowBottom(color: Color(red: 230/255, green: 230/255, blue: 230/255), radius: 0.025)
-@@ -78,9 +131,11 @@ struct messages_title_bar : View {
+@@ -78,9 +133,11 @@ struct messages_title_bar : View {
                  }
                  Spacer()
              }
@@ -501,7 +503,7 @@ index 5009748..ab9b5b6 100644
              }
              
          }
-@@ -93,3 +148,780 @@ struct Messages_Previews: PreviewProvider {
+@@ -93,3 +150,904 @@ struct Messages_Previews: PreviewProvider {
          Messages()
      }
  }
@@ -523,6 +525,7 @@ index 5009748..ab9b5b6 100644
 +    var id = UUID()
 +    var body: String
 +    var date: Date
++    var incoming = false
 +}
 +
 +struct OldOSConversation: Codable, Identifiable, Equatable {
@@ -530,42 +533,154 @@ index 5009748..ab9b5b6 100644
 +    var address: String
 +    var name: String
 +    var messages: [OldOSSentMessage]
++    var unread = false
 +}
 +
-+/// iOS never lets an app read the Messages database, so this only holds what was sent from inside OldOS.
-+final class OldOSMessageStore: ObservableObject {
-+    static let shared = OldOSMessageStore()
-+    @Published private(set) var conversations: [OldOSConversation] = []
-+    private let key = "OldOS.SentMessages.v1"
++struct OldOSInbox: Codable, Equatable {
++    var conversations: [OldOSConversation] = []
 +
-+    private init() {
-+        if let data = UserDefaults.standard.data(forKey: key),
-+           let saved = try? JSONDecoder().decode([OldOSConversation].self, from: data) {
-+            conversations = saved
-+        }
++    /// One person's number can arrive as (555) 123-4567 or +15551234567, so numbers match on their last ten digits.
++    static func key(_ address: String) -> String {
++        let trimmed = address.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
++        if trimmed.contains("@") { return trimmed }
++        let digits = trimmed.filter { $0.isNumber }
++        return digits.count >= 7 ? String(digits.suffix(10)) : trimmed
 +    }
 +
 +    func conversation(_ address: String) -> OldOSConversation? {
-+        conversations.first { $0.address == address }
++        let key = OldOSInbox.key(address)
++        return conversations.first { OldOSInbox.key($0.address) == key }
 +    }
 +
-+    func record(_ body: String, address: String, name: String) {
-+        let message = OldOSSentMessage(body: body, date: Date())
++    mutating func add(_ message: OldOSSentMessage, address: String, name: String) {
 +        var updated = conversation(address) ?? OldOSConversation(address: address, name: name, messages: [])
-+        if !name.isEmpty { updated.name = name }
++        if !name.isEmpty, name != address { updated.name = name }
 +        updated.messages.append(message)
-+        conversations.removeAll { $0.address == address }
++        updated.messages = Array(updated.messages.suffix(500))
++        if message.incoming { updated.unread = true }
++        remove(address)
 +        conversations.insert(updated, at: 0)
++    }
++
++    /// Returns false for a repeat. Several automations can catch the same text, and only the first one counts.
++    mutating func receive(_ body: String, address: String, name: String, at date: Date) -> Bool {
++        let repeated = conversation(address)?.messages.suffix(20).contains {
++            $0.incoming && $0.body == body && abs(date.timeIntervalSince($0.date)) < 15
++        } ?? false
++        guard !repeated else { return false }
++        add(OldOSSentMessage(body: body, date: date, incoming: true), address: address, name: name)
++        return true
++    }
++
++    mutating func remove(_ address: String) {
++        let key = OldOSInbox.key(address)
++        conversations.removeAll { OldOSInbox.key($0.address) == key }
++    }
++
++    mutating func markRead(_ address: String) {
++        let key = OldOSInbox.key(address)
++        for index in conversations.indices where OldOSInbox.key(conversations[index].address) == key { conversations[index].unread = false }
++    }
++}
++
++/// iOS never lets an app read the Messages database. This holds what was sent from OldOS,
++/// plus new texts that a Shortcuts automation hands over as they arrive.
++final class OldOSMessageStore: ObservableObject {
++    static let shared = OldOSMessageStore()
++    @Published private var inbox = OldOSInbox()
++    var conversations: [OldOSConversation] { inbox.conversations }
++    /// The conversation on screen, so its messages don't raise a banner.
++    var visibleAddress: String?
++    private let key = "OldOS.Messages.v1"
++
++    private init() {
++        if let data = UserDefaults.standard.data(forKey: key), let saved = try? JSONDecoder().decode(OldOSInbox.self, from: data) { inbox = saved }
++    }
++
++    func conversation(_ address: String) -> OldOSConversation? { inbox.conversation(address) }
++
++    func record(_ body: String, address: String, name: String) {
++        inbox.add(OldOSSentMessage(body: body, date: Date()), address: address, name: name)
 +        save()
 +    }
 +
 +    func remove(_ address: String) {
-+        conversations.removeAll { $0.address == address }
++        inbox.remove(address)
 +        save()
 +    }
 +
++    func markRead(_ address: String) {
++        guard conversation(address)?.unread == true else { return }
++        inbox.markRead(address)
++        save()
++    }
++
++    func receive(message: String?, number: String?, contact: String?) {
++        let text = (message ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
++        var address = (number ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
++        var name = (contact ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
++        // Shortcuts sometimes gives a number as the name, or only one of the two.
++        if address.isEmpty { address = OldOSMessageStore.address(forName: name) ?? name }
++        if name.isEmpty || OldOSInbox.key(name) == OldOSInbox.key(address) { name = OldOSMessageStore.name(forAddress: address) ?? address }
++        if address.isEmpty { address = "Unknown"; name = "Unknown" }
++        let body = text.isEmpty ? "Photo or attachment. Open Messages to see it." : text
++        guard inbox.receive(body, address: address, name: name, at: Date()) else { return }
++        save()
++        let onScreen = visibleAddress.map { OldOSInbox.key($0) == OldOSInbox.key(address) } ?? false
++        if onScreen {
++            markRead(address)
++        } else if UIApplication.shared.applicationState == .active {
++            OldOSBannerCenter.shared.post("Messages", title: name, message: body)
++        }
++    }
++
++    private static let nameKeys = [CNContactGivenNameKey, CNContactMiddleNameKey, CNContactFamilyNameKey, CNContactPhoneNumbersKey, CNContactEmailAddressesKey].map { $0 as CNKeyDescriptor }
++
++    private static func contacts(_ predicate: NSPredicate) -> [CNContact] {
++        guard CNContactStore.authorizationStatus(for: .contacts) != .notDetermined else { return [] }
++        return (try? CNContactStore().unifiedContacts(matching: predicate, keysToFetch: nameKeys)) ?? []
++    }
++
++    private static func address(forName name: String) -> String? {
++        guard !name.isEmpty, OldOSInbox.key(name).contains(where: { $0.isLetter }), !name.contains("@") else { return nil }
++        let matches = contacts(CNContact.predicateForContacts(matchingName: name))
++        let best = matches.first { $0.name == name } ?? (matches.count == 1 ? matches[0] : nil)
++        return best?.phoneNumbers.first?.value.stringValue ?? best?.emailAddresses.first.map { $0.value as String }
++    }
++
++    private static func name(forAddress address: String) -> String? {
++        guard !address.isEmpty else { return nil }
++        let predicate = address.contains("@")
++            ? CNContact.predicateForContacts(matchingEmailAddress: address)
++            : CNContact.predicateForContacts(matching: CNPhoneNumber(stringValue: address))
++        let name = contacts(predicate).first?.name ?? ""
++        return name.isEmpty ? nil : name
++    }
++
 +    private func save() {
-+        if let data = try? JSONEncoder().encode(conversations) { UserDefaults.standard.set(data, forKey: key) }
++        if let data = try? JSONEncoder().encode(inbox) { UserDefaults.standard.set(data, forKey: key) }
++    }
++}
++
++/// Shows up in Apple's Shortcuts app as "Add Message to OldOS".
++struct OldOSReceiveMessage: AppIntent {
++    static var title: LocalizedStringResource = "Add Message to OldOS"
++    static var description = IntentDescription("Puts a text you received into OldOS's Messages app.")
++    static var openAppWhenRun: Bool = false
++    static var authenticationPolicy: IntentAuthenticationPolicy = .alwaysAllowed
++
++    @Parameter(title: "Message") var message: String?
++    @Parameter(title: "Phone Number") var number: String?
++    @Parameter(title: "Contact") var contact: String?
++
++    static var parameterSummary: some ParameterSummary {
++        Summary("Add \(\.$message) from \(\.$number) or \(\.$contact) to OldOS")
++    }
++
++    func perform() async throws -> some IntentResult {
++        let text = message, phone = number, person = contact
++        await MainActor.run { OldOSMessageStore.shared.receive(message: text, number: phone, contact: person) }
++        return .result()
 +    }
 +}
 +
@@ -625,18 +740,23 @@ index 5009748..ab9b5b6 100644
 +                                Text(OldOSMessageThread.stamp.string(from: message.date))
 +                                    .font(.custom("Helvetica Neue Medium", fixedSize: 11))
 +                                    .foregroundColor(Color(red: 110/255, green: 118/255, blue: 132/255))
-+                                OldOSMessageBubble(text: message.body)
++                                OldOSMessageBubble(text: message.body, incoming: message.incoming)
 +                            }.id(message.id)
 +                        }
 +                        Button(action: { OldOSMessageComposer.shared.openRealMessages(address) }) {
-+                            Text("See replies in Messages")
++                            Text("Open in Messages")
 +                                .font(.custom("Helvetica Neue Bold", fixedSize: 14))
 +                                .foregroundColor(Color(red: 62/255, green: 83/255, blue: 131/255))
 +                                .padding(.vertical, 8)
 +                        }
 +                    }.padding(10)
 +                }
-+                .onAppear { if let last = messages.last { proxy.scrollTo(last.id, anchor: .bottom) } }
++                .onAppear {
++                    store.visibleAddress = address
++                    store.markRead(address)
++                    if let last = messages.last { proxy.scrollTo(last.id, anchor: .bottom) }
++                }
++                .onDisappear { if store.visibleAddress == address { store.visibleAddress = nil } }
 +                .onChange(of: messages.count) { _ in
 +                    if let last = messages.last { withAnimation { proxy.scrollTo(last.id, anchor: .bottom) } }
 +                }
@@ -671,19 +791,25 @@ index 5009748..ab9b5b6 100644
 +
 +struct OldOSMessageBubble: View {
 +    let text: String
++    var incoming = false
++    private var colors: [Color] {
++        incoming ? [Color(red: 250/255, green: 250/255, blue: 251/255), Color(red: 214/255, green: 217/255, blue: 222/255)]
++                 : [Color(red: 214/255, green: 243/255, blue: 170/255), Color(red: 150/255, green: 217/255, blue: 80/255)]
++    }
++    private var edge: Color {
++        incoming ? Color(red: 150/255, green: 155/255, blue: 164/255) : Color(red: 104/255, green: 150/255, blue: 58/255)
++    }
 +    var body: some View {
 +        HStack(spacing: 0) {
-+            Spacer(minLength: 60)
++            if !incoming { Spacer(minLength: 60) }
 +            Text(text)
 +                .font(.custom("Helvetica Neue Regular", fixedSize: 16))
 +                .foregroundColor(.black)
 +                .padding(.horizontal, 13).padding(.vertical, 8)
-+                .background(
-+                    RoundedRectangle(cornerRadius: 16)
-+                        .fill(LinearGradient(gradient: Gradient(colors: [Color(red: 214/255, green: 243/255, blue: 170/255), Color(red: 150/255, green: 217/255, blue: 80/255)]), startPoint: .top, endPoint: .bottom))
-+                )
-+                .overlay(RoundedRectangle(cornerRadius: 16).stroke(Color(red: 104/255, green: 150/255, blue: 58/255), lineWidth: 0.75))
++                .background(RoundedRectangle(cornerRadius: 16).fill(LinearGradient(gradient: Gradient(colors: colors), startPoint: .top, endPoint: .bottom)))
++                .overlay(RoundedRectangle(cornerRadius: 16).stroke(edge, lineWidth: 0.75))
 +                .shadow(color: Color.black.opacity(0.25), radius: 1, x: 0, y: 1)
++            if incoming { Spacer(minLength: 60) }
 +        }
 +    }
 +}

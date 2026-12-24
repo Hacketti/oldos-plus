@@ -27,7 +27,12 @@ jobs:
 
       - name: Add the new features
         working-directory: src
-        run: patch -p1 --batch < ../oldos-plus.patch
+        run: |
+          patch -p1 --batch < ../oldos-plus.patch
+          # OldOS's own app identifier belongs to its developer, so this build gets one under your name.
+          OWNER=$(echo "$GITHUB_REPOSITORY_OWNER" | tr '[:upper:]' '[:lower:]' | tr -cd 'a-z0-9')
+          sed -i '' "s/com\.zrc\.mbudgetbuddy/com.$OWNER.oldosplus/g" OldOS/OldOS.xcodeproj/project.pbxproj
+          grep -c "com.$OWNER.oldosplus" OldOS/OldOS.xcodeproj/project.pbxproj
 
       - name: Build
         run: |
@@ -54,9 +59,7 @@ jobs:
         run: |
           APP=$(find build/Build/Products/Release-iphoneos -maxdepth 1 -name '*.app' | head -1)
           test -n "$APP"
-          OWNER=$(echo "$GITHUB_REPOSITORY_OWNER" | tr '[:upper:]' '[:lower:]' | tr -cd 'a-z0-9')
           PLIST="$APP/Info.plist"
-          /usr/libexec/PlistBuddy -c "Set :CFBundleIdentifier com.$OWNER.oldosplus" "$PLIST"
           /usr/libexec/PlistBuddy -c "Set :CFBundleDisplayName OldOS Plus" "$PLIST" || /usr/libexec/PlistBuddy -c "Add :CFBundleDisplayName string 'OldOS Plus'" "$PLIST"
           # A placeholder signature, so the signing tool can see that OldOS wants the Wi-Fi name permission.
           if [ -d "$APP/Frameworks" ]; then

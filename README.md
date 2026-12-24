@@ -4,7 +4,7 @@ An add-on for [The OldOS Project](https://github.com/zzanehip/The-OldOS-Project)
 
 ## What it adds
 
-- **Messages:** write to a contact in OldOS and send through Apple's message sheet, which uses iMessage when it can.
+- **Messages:** write to a contact in OldOS and send through Apple's message sheet, which uses iMessage when it can. New texts appear too, once you set up the automation below.
 - **Home Screen apps:** Safari's Add to Home Screen, and icons for real apps from the App Store. Hold an icon and tap the X to delete it.
 - **Alerts:** banners for low battery and upcoming calendar events, plus OldOS's own clock alarms and timers.
 - **Weather:** a page for your current location.
@@ -28,8 +28,30 @@ Open `OldOS-Plus.ipa` in Sideloadly and sign it with your paid developer account
 
 If Settings shows no Wi-Fi name, open Certificates, Identifiers & Profiles at developer.apple.com, find this app's identifier, tick **Access Wi-Fi Information**, save, and install again.
 
+## Receive texts in OldOS
+
+Set up two automations in Apple's Shortcuts app. Both run the same action. OldOS ignores duplicates, so it's fine when both catch a text.
+
+1. **Anyone, any text with a space.** Trigger: Message. In the message field, type one space.
+2. **Your contacts, every text,** including one-word replies and emoji. Trigger: Message. Under Sender, pick your contacts, and leave the message field empty.
+
+Together they miss only texts with no space from people who aren't in the second automation. To catch most of those, add more automations with a single common letter, such as `e` or `a`, in the message field.
+
+**On iOS 27:** Shortcuts > Library > Automation > **+** > Message. Keep Automation on and Confirm Before Run off.
+
+**On iOS 26:** Shortcuts > Automation > **+** > Message. Choose **Run Immediately**, and turn off Notify When Run.
+
+Then add the action **Add Message to OldOS** and fill in its fields:
+
+| Field | iOS 27 | iOS 26 |
+| --- | --- | --- |
+| Message | Message | Shortcut Input |
+| Phone Number | Message, then tap it and choose Sender | Shortcut Input, then tap it and choose Phone Number |
+| Contact | Message, then tap it and choose Name | Shortcut Input, then tap it and choose Contact |
+
 ## Known limits
 
-- iOS doesn't let any app read your texts, so replies open in the real Messages app.
+- Old conversations can't be imported, because iOS doesn't let any app read your message history.
+- Group texts land in the thread of whoever sent them. Photos and reactions may not come through.
 - iOS doesn't let any app read other apps' notifications.
 - Mail can't sign in to Google in this build. OldOS's public source leaves out the developer's Google key.
