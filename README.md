@@ -42,6 +42,22 @@ If it has a red X, the errors are listed on the run's page.
 
 Open `OldOS-Plus.ipa` in Sideloadly and sign it with your paid developer account.
 
+## Apps inside OldOS
+
+Tap an app's price in OldOS's App Store. If the app has a good website, such as Instagram, Discord or Reddit, OldOS asks which you want:
+
+- **Inside OldOS** runs the website full screen in OldOS, and you sign in there.
+- **Real App** installs the App Store version. It always opens outside OldOS, because iOS runs App Store apps only as themselves.
+
+Tap the price again to switch. To land back in OldOS whenever you leave a real app, make this shortcut:
+
+1. In Shortcuts, tap Library > Automation > **+**, then Automation > **App**.
+2. Choose the apps, such as Geometry Dash, and pick **Is Closed** only.
+3. Turn **Confirm Before Run** off.
+4. Add the action **Open App** and choose **OldOS Plus**.
+
+It runs every time you leave those apps, even when you're heading somewhere else.
+
 ## Send texts inside OldOS
 
 Needs iOS 27. iOS doesn't let an app send texts by itself, so OldOS posts a silent notification and Shortcuts does the sending.

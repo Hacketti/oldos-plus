@@ -11,22 +11,20 @@ index aa9fe2b..d0ff2a0 100644
          oauth2.authParameters = [
              "access_type": "offline",
 diff --git a/OldOS/OldOS/AppStore.swift b/OldOS/OldOS/AppStore.swift
-index 9e21fd3..ccd3ea7 100644
+index 9e21fd3..6d53d84 100644
 --- a/OldOS/OldOS/AppStore.swift
 +++ b/OldOS/OldOS/AppStore.swift
-@@ -819,9 +819,10 @@ struct app_destination: View {
+@@ -819,8 +819,8 @@ struct app_destination: View {
                                          Spacer()
                                          tool_bar_rectangle_button_custom_radius(action: {
                                              guard let id = featured_selected_application?.id else {return}
 -                                            if let url = URL(string: "itms-apps://apple.com/app/id\(id)") {
 -                                                UIApplication.shared.open(url)
 +                                            if let chosen = featured_selected_application {
-+                                                OldOSInstalledApps.shared.addStoreApp(id: id, name: chosen.trackName, artwork: chosen.artworkUrl512)
++                                                OldOSInstalledApps.shared.getStoreApp(id: id, name: chosen.trackName, artwork: chosen.artworkUrl512)
                                              }
-+                                            OldOSStoreInstaller.shared.show(id)
                                          }, button_type: .app_store, content: "\(featured_selected_application?.formattedPrice ?? "")  ", height_modifier: -5, radius: 3.5).textCase(.uppercase).padding(.trailing, 4)
                                      }
-                                 }.frame(height:90)
 diff --git a/OldOS/OldOS/Calculator.swift b/OldOS/OldOS/Calculator.swift
 index 199cf1a..a7f3000 100644
 --- a/OldOS/OldOS/Calculator.swift
@@ -69,8 +67,33 @@ index da2d949..258a281 100644
      }
      func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse,
                                  withCompletionHandler completionHandler: @escaping () -> Void) {
+diff --git a/OldOS/OldOS/Common.swift b/OldOS/OldOS/Common.swift
+index a6328d1..89b131c 100644
+--- a/OldOS/OldOS/Common.swift
++++ b/OldOS/OldOS/Common.swift
+@@ -1898,6 +1898,7 @@ struct skeumorphic_alert: View {
+     public var dismiss_action: (() -> Void)?
+     var secondary_title: String? = nil
+     var secondary_action: (() -> Void)? = nil
++    var dismiss_title: String = "OK"
+     var body: some View {
+         GeometryReader {geometry in
+             ZStack {
+@@ -1917,10 +1918,10 @@ struct skeumorphic_alert: View {
+                             if let title = secondary_title, let action = secondary_action {
+                                 HStack(spacing: 0) {
+                                     alertButton(title, action: action)
+-                                    alertButton("OK", action: { dismiss_action?() })
++                                    alertButton(dismiss_title, action: { dismiss_action?() })
+                                 }
+                             } else {
+-                                alertButton("OK", action: { dismiss_action?() })
++                                alertButton(dismiss_title, action: { dismiss_action?() })
+                             }
+                              
+                         }
 diff --git a/OldOS/OldOS/HomeScreen/HomeEditing.swift b/OldOS/OldOS/HomeScreen/HomeEditing.swift
-index 571677d..7356a14 100644
+index 571677d..4bd48ea 100644
 --- a/OldOS/OldOS/HomeScreen/HomeEditing.swift
 +++ b/OldOS/OldOS/HomeScreen/HomeEditing.swift
 @@ -195,6 +195,29 @@ final class HomeEditingController: ObservableObject {
@@ -128,7 +151,7 @@ index 571677d..7356a14 100644
          private var hasModalAlert:Bool {
              let clock = RetroClockStore.shared
 -            return clock.soundingAlarm != nil || (clock.timerFinished && clock.timerSound != "Sleep iPod") || clock.notificationError != nil || OldOSPasscodeStore.shared.isLocked || OldOSPasscodeStore.shared.inactive
-+            return clock.soundingAlarm != nil || (clock.timerFinished && clock.timerSound != "Sleep iPod") || clock.notificationError != nil || OldOSInstalledApps.shared.pendingRemoval != nil || OldOSPasscodeStore.shared.isLocked || OldOSPasscodeStore.shared.inactive
++            return clock.soundingAlarm != nil || (clock.timerFinished && clock.timerSound != "Sleep iPod") || clock.notificationError != nil || OldOSInstalledApps.shared.pendingRemoval != nil || OldOSInstalledApps.shared.pendingChoice != nil || OldOSPasscodeStore.shared.isLocked || OldOSPasscodeStore.shared.inactive
          }
          func gestureRecognizer(_ gestureRecognizer:UIGestureRecognizer,shouldReceive touch:UITouch) -> Bool {
              guard active, !hasModalAlert, let canvas else { return false }
@@ -381,7 +404,7 @@ index 3e8bc0b..f708a94 100644
  	<string>To record your audio while filming a video in OldOS, please in enable microphone access.</string>
  	<key>NSPhotoLibraryAddUsageDescription</key>
 diff --git a/OldOS/OldOS/Messages.swift b/OldOS/OldOS/Messages.swift
-index 5009748..83d395d 100644
+index 5009748..1d52f27 100644
 --- a/OldOS/OldOS/Messages.swift
 +++ b/OldOS/OldOS/Messages.swift
 @@ -8,64 +8,128 @@
@@ -565,7 +588,7 @@ index 5009748..83d395d 100644
              }
              
          }
-@@ -93,3 +159,1122 @@ struct Messages_Previews: PreviewProvider {
+@@ -93,3 +159,1189 @@ struct Messages_Previews: PreviewProvider {
          Messages()
      }
  }
@@ -1288,6 +1311,18 @@ index 5009748..83d395d 100644
 +                    }
 +                }
 +            }
++            .overlay {
++                if let choice = installed.pendingChoice {
++                    ZStack {
++                        Color.black.opacity(0.45).ignoresSafeArea()
++                        skeumorphic_alert(title: choice.name, subtitle: "Open \(choice.name)'s website inside OldOS, or get the real app? The real app always opens outside OldOS.",
++                                          dismiss_action: { installed.useWebsite(choice) },
++                                          secondary_title: "Real App",
++                                          secondary_action: { installed.getRealApp(choice) },
++                                          dismiss_title: "Inside OldOS")
++                    }
++                }
++            }
 +            .onChange(of: mail.total_unread_quantity) { count in
 +                if count > unread { OldOSBannerCenter.shared.post("Mail", title: "Mail", message: "\(count) unread message\(count == 1 ? "" : "s")") }
 +                unread = count
@@ -1313,6 +1348,13 @@ index 5009748..83d395d 100644
 +    var opensInside: Bool { storeAddress == nil }
 +}
 +
++struct OldOSAppChoice: Equatable {
++    var id: Int
++    var name: String
++    var artwork: URL
++    var site: String?
++}
++
 +extension Notification.Name {
 +    static let oldOSInstalledAppsChanged = Notification.Name("OldOSInstalledAppsChanged")
 +}
@@ -1321,6 +1363,7 @@ index 5009748..83d395d 100644
 +    static let shared = OldOSInstalledApps()
 +    @Published private(set) var apps: [OldOSInstalledApp] = []
 +    @Published var pendingRemoval: String?
++    @Published var pendingChoice: OldOSAppChoice?
 +    private var icons: [String: UIImage] = [:]
 +    private var webViews: [String: WKWebView] = [:]
 +    private let key = "OldOS.InstalledApps.v1"
@@ -1352,11 +1395,55 @@ index 5009748..83d395d 100644
 +        }
 +    }
 +
-+    /// The App Store's price button: iOS does the install, OldOS adds an icon that opens the real app.
-+    func addStoreApp(id: Int, name: String, artwork: URL) {
++    /// The App Store's price button. Real apps can only open outside OldOS, so when an app has a good website, OldOS offers that too.
++    func getStoreApp(id: Int, name: String, artwork: URL) {
 +        let short = OldOSInstalledApps.shortName(name) ?? name
-+        let store = "itms-apps://apple.com/app/id\(id)"
-+        add(name: short, address: OldOSInstalledApps.launchAddress(for: short) ?? store, storeAddress: store, icons: [artwork])
++        let choice = OldOSAppChoice(id: id, name: short, artwork: artwork, site: OldOSInstalledApps.website(for: short))
++        if choice.site == nil { getRealApp(choice) } else { pendingChoice = choice }
++    }
++
++    func getRealApp(_ choice: OldOSAppChoice) {
++        pendingChoice = nil
++        let store = "itms-apps://apple.com/app/id\(choice.id)"
++        place(choice, address: OldOSInstalledApps.launchAddress(for: choice.name) ?? store, storeAddress: store)
++        OldOSStoreInstaller.shared.show(choice.id)
++    }
++
++    func useWebsite(_ choice: OldOSAppChoice) {
++        pendingChoice = nil
++        guard let site = choice.site else { return }
++        place(choice, address: site, storeAddress: nil)
++    }
++
++    /// Adds an icon, or switches the one that's already there between the website and the real app.
++    private func place(_ choice: OldOSAppChoice, address: String, storeAddress: String?) {
++        let store = "itms-apps://apple.com/app/id\(choice.id)"
++        guard let index = apps.firstIndex(where: { $0.storeAddress == store || ($0.storeAddress == nil && $0.address == choice.site) }) else {
++            add(name: choice.name, address: address, storeAddress: storeAddress, icons: [choice.artwork])
++            return
++        }
++        let id = apps[index].id
++        webViews[id] = nil
++        apps[index].address = address
++        apps[index].storeAddress = storeAddress
++        persist()
++        OldOSBannerCenter.shared.post(id, title: id, message: storeAddress == nil ? "Now opens inside OldOS" : "Now opens the real app")
++    }
++
++    private static func website(for name: String) -> String? {
++        let sites = [
++            "instagram": "https://www.instagram.com/", "facebook": "https://m.facebook.com/", "threads": "https://www.threads.com/",
++            "x": "https://x.com/", "reddit": "https://www.reddit.com/", "tiktok": "https://www.tiktok.com/", "bluesky": "https://bsky.app/",
++            "discord": "https://discord.com/login", "twitch": "https://m.twitch.tv/", "pinterest": "https://www.pinterest.com/",
++            "linkedin": "https://www.linkedin.com/", "tumblr": "https://www.tumblr.com/", "quora": "https://www.quora.com/",
++            "wikipedia": "https://en.m.wikipedia.org/", "amazon": "https://www.amazon.com/", "ebay": "https://www.ebay.com/",
++            "etsy": "https://www.etsy.com/", "walmart": "https://www.walmart.com/", "target": "https://www.target.com/",
++            "google maps": "https://maps.google.com/", "uber": "https://m.uber.com/", "doordash": "https://www.doordash.com/",
++            "espn": "https://www.espn.com/", "imdb": "https://m.imdb.com/", "chatgpt": "https://chatgpt.com/", "claude": "https://claude.ai/"
++        ]
++        let lower = name.lowercased()
++        if let exact = sites[lower] { return exact }
++        return sites.first { $0.key.count > 3 && lower.hasPrefix($0.key + " ") }?.value
 +    }
 +
 +    private func add(name: String, address: String, storeAddress: String?, icons candidates: [URL]) {
@@ -1438,6 +1525,9 @@ index 5009748..83d395d 100644
 +        if let existing = webViews[name] { return existing }
 +        let configuration = WKWebViewConfiguration()
 +        configuration.allowsInlineMediaPlayback = true
++        configuration.mediaTypesRequiringUserActionForPlayback = []
++        // The same thing as Safari's Request Desktop Website. Phones otherwise get pushed to Discord's app.
++        if url.host?.hasSuffix("discord.com") == true { configuration.defaultWebpagePreferences.preferredContentMode = .desktop }
 +        let view = WKWebView(frame: .zero, configuration: configuration)
 +        view.allowsBackForwardNavigationGestures = true
 +        view.uiDelegate = OldOSWebAppDelegate.shared
