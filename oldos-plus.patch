@@ -1,0 +1,1505 @@
+diff --git a/OldOS/OldOS/AppDelegate.swift b/OldOS/OldOS/AppDelegate.swift
+index aa9fe2b..d0ff2a0 100644
+--- a/OldOS/OldOS/AppDelegate.swift
++++ b/OldOS/OldOS/AppDelegate.swift
+@@ -43,6 +43,7 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
+         )
+         UIDevice.current.isBatteryMonitoringEnabled = true
+         RetroClockNotificationRouter.shared.configure()
++        OldOSAlertMonitor.shared.start()
+         
+         oauth2.authParameters = [
+             "access_type": "offline",
+diff --git a/OldOS/OldOS/AppStore.swift b/OldOS/OldOS/AppStore.swift
+index 9e21fd3..3c99d58 100644
+--- a/OldOS/OldOS/AppStore.swift
++++ b/OldOS/OldOS/AppStore.swift
+@@ -819,6 +819,9 @@ struct app_destination: View {
+                                         Spacer()
+                                         tool_bar_rectangle_button_custom_radius(action: {
+                                             guard let id = featured_selected_application?.id else {return}
++                                            if let chosen = featured_selected_application {
++                                                OldOSInstalledApps.shared.addStoreApp(id: id, name: chosen.trackName, artwork: chosen.artworkUrl512)
++                                            }
+                                             if let url = URL(string: "itms-apps://apple.com/app/id\(id)") {
+                                                 UIApplication.shared.open(url)
+                                             }
+diff --git a/OldOS/OldOS/Clock.swift b/OldOS/OldOS/Clock.swift
+index da2d949..2df76f6 100644
+--- a/OldOS/OldOS/Clock.swift
++++ b/OldOS/OldOS/Clock.swift
+@@ -2239,7 +2239,11 @@ final class RetroClockNotificationRouter: NSObject, UNUserNotificationCenterDele
+                 RetroClockStore.shared.receive(notification.request)
+                 completionHandler([]) // The classic alert owns foreground audio; avoid a second sound/banner.
+             }
+-        } else { completionHandler([.banner, .sound]) }
++        } else {
++            let content = notification.request.content
++            OldOSBannerCenter.shared.post(content.userInfo["oldosApp"] as? String ?? "Settings", title: content.title, message: content.body)
++            completionHandler([.sound])
++        }
+     }
+     func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse,
+                                 withCompletionHandler completionHandler: @escaping () -> Void) {
+diff --git a/OldOS/OldOS/HomeScreen/HomeEditing.swift b/OldOS/OldOS/HomeScreen/HomeEditing.swift
+index 571677d..7356a14 100644
+--- a/OldOS/OldOS/HomeScreen/HomeEditing.swift
++++ b/OldOS/OldOS/HomeScreen/HomeEditing.swift
+@@ -195,6 +195,29 @@ final class HomeEditingController: ObservableObject {
+     }
+     init(repository:HomeLayoutRepository = HomeLayoutRepository()) {
+         self.repository = repository; layout = repository.load()
++        installedAppsObserver = NotificationCenter.default.addObserver(forName:.oldOSInstalledAppsChanged,object:nil,queue:.main) { [weak self] _ in
++            self?.installedAppsChanged()
++        }
++    }
++    deinit { if let installedAppsObserver { NotificationCenter.default.removeObserver(installedAppsObserver) } }
++    private var installedAppsObserver:NSObjectProtocol?
++    private var liftBeganWhileEditing = false
++    private func installedAppsChanged() {
++        if lift != nil { cancelDrag() }
++        var next = layout
++        next.reconcile()
++        guard next.isValid() else { return }
++        withAnimation(.easeInOut(duration:0.225)) { layout = next }
++        repository.save(next)
++        page = min(page,max(0,layout.pages.count-1))
++        if let id = openFolderID, layout.folders[id] == nil { openFolderID = nil }
++    }
++    /// A tap on the X in the corner of an icon that was added later, while icons are wiggling.
++    private func tappedDelete(_ lift:HomeLift,at point:CGPoint) -> String? {
++        guard liftBeganWhileEditing, let id = lift.node.application, OldOSInstalledApps.shared.contains(id),
++              hypot(point.x-lift.originPoint.x,point.y-lift.originPoint.y) < 8,
++              lift.grabOffset.width > lift.cellSize.width*0.12, lift.grabOffset.height > lift.cellSize.height*0.18 else { return nil }
++        return id
+     }
+     func selectPage(_ index:Int) {
+         guard index >= 0, index < availablePageCount else { return }
+@@ -240,6 +263,7 @@ final class HomeEditingController: ObservableObject {
+     func begin(at point:CGPoint) {
+         guard lift == nil, let source = source(at:point), let frame = frames.icons[source] else { return }
+         dropRevision = UUID(); dropping = nil; droppingIntoFolder=nil; dropScale=1
++        liftBeganWhileEditing = isEditing
+         isEditing = true; original = layout; candidate = .none; folderEntryPoint = nil
+         dragPosition.point = point
+         lift = HomeLift(node:source.node,originPoint:point,grabOffset:CGSize(width:frame.midX-point.x,height:frame.midY-point.y),cellSize:frame.size,sourceContainer:source.container)
+@@ -296,6 +320,11 @@ final class HomeEditingController: ObservableObject {
+     }
+     func end(at point:CGPoint) {
+         guard let lift else { return }
++        if let id = tappedDelete(lift,at:point) {
++            cancelDrag()
++            OldOSInstalledApps.shared.pendingRemoval = id
++            return
++        }
+         cancelTimers()
+         var createdFolder:String?
+         if let pending=formation, layout.folders[pending.id] != nil || target(at:point) == .combine(.app(pending.target)) {
+@@ -673,7 +702,7 @@ struct HomeGestureHost: UIViewRepresentable {
+         func disconnect() { window?.removeGestureRecognizer(longPress); window = nil; canvas = nil; controller.cancelDrag() }
+         private var hasModalAlert:Bool {
+             let clock = RetroClockStore.shared
+-            return clock.soundingAlarm != nil || (clock.timerFinished && clock.timerSound != "Sleep iPod") || clock.notificationError != nil || OldOSPasscodeStore.shared.isLocked || OldOSPasscodeStore.shared.inactive
++            return clock.soundingAlarm != nil || (clock.timerFinished && clock.timerSound != "Sleep iPod") || clock.notificationError != nil || OldOSInstalledApps.shared.pendingRemoval != nil || OldOSPasscodeStore.shared.isLocked || OldOSPasscodeStore.shared.inactive
+         }
+         func gestureRecognizer(_ gestureRecognizer:UIGestureRecognizer,shouldReceive touch:UITouch) -> Bool {
+             guard active, !hasModalAlert, let canvas else { return false }
+diff --git a/OldOS/OldOS/HomeScreen/HomeIcons.swift b/OldOS/OldOS/HomeScreen/HomeIcons.swift
+index 20dfd1c..59cd814 100644
+--- a/OldOS/OldOS/HomeScreen/HomeIcons.swift
++++ b/OldOS/OldOS/HomeScreen/HomeIcons.swift
+@@ -48,7 +48,7 @@ struct HomeFolderFace: View {
+     }
+     @ViewBuilder private func miniature(_ app:String,small:String) -> some View {
+         let width = UIScreen.main.bounds.width/(390/85*6.5)
+-        Image(UIImage(named:small) != nil ? small : HomeApplication.named(app)?.image ?? app).resizable().scaledToFit()
++        oldOSIcon(UIImage(named:small) != nil ? small : HomeApplication.named(app)?.image ?? app).resizable().scaledToFit()
+             .overlay {
+                 if app == "Calendar" {
+                     ZStack {
+@@ -91,7 +91,7 @@ struct HomeFormingFolderIcon:View {
+                         app_calendar(image_name:"Calendar",app_name:"Calendar",current_view:.constant("HS"),apps_scale:.constant(1),dock_offset:.constant(0),folder_offset:.constant(0),canLaunch:false,shadowOverride:false)
+                             .fixedSize(horizontal:false,vertical:true).frame(width:size,height:size,alignment:.top).clipped()
+                     } else {
+-                        Image(HomeApplication.named(formation.target)?.image ?? formation.target).resizable().scaledToFit()
++                        oldOSIcon(HomeApplication.named(formation.target)?.image ?? formation.target).resizable().scaledToFit()
+                     }
+                 }.frame(width:size,height:size)
+                     .scaleEffect(1+(mini/size-1)*shrink)
+@@ -147,6 +147,11 @@ struct HomeIconCell: View {
+                     HomeDockReflection(node:node).transition(.identity)
+                 }
+             }
++            .overlay(alignment:.topLeading) {
++                if home.isEditing, let id = node.application, OldOSInstalledApps.shared.contains(id) {
++                    Image("closebox").resizable().scaledToFit().frame(width:26,height:26).offset(x:-8,y:-9).allowsHitTesting(false)
++                }
++            }
+             .background(alignment:.top) {
+                 if home.hoverFolder == node {
+                     Image("Home-FolderDropBG").resizable().scaledToFit()
+@@ -386,7 +391,7 @@ struct HomeDockReflection:View {
+                 app_calendar(image_name:"Calendar",app_name:app,current_view:.constant("HS"),apps_scale:.constant(1),dock_offset:.constant(0),folder_offset:.constant(0),canLaunch:false,shadowOverride:false)
+                     .fixedSize(horizontal:false,vertical:true).frame(width:width,height:height,alignment:.top).clipped()
+             } else {
+-                Image(HomeApplication.named(app)?.image ?? app).resizable().scaledToFit()
++                oldOSIcon(HomeApplication.named(app)?.image ?? app).resizable().scaledToFit()
+             }
+         } else if let id=node.folderID, let folder=home.layout.folders[id] {
+             HomeFolderFace(folder:folder)
+diff --git a/OldOS/OldOS/HomeScreen/HomeLayout.swift b/OldOS/OldOS/HomeScreen/HomeLayout.swift
+index be32036..6cc3521 100644
+--- a/OldOS/OldOS/HomeScreen/HomeLayout.swift
++++ b/OldOS/OldOS/HomeScreen/HomeLayout.swift
+@@ -4,7 +4,7 @@ struct HomeApplication: Identifiable, Equatable {
+     let id: String
+     let image: String
+     let category: String
+-    static let all: [HomeApplication] = [
++    static let builtIn: [HomeApplication] = [
+         .init(id:"Messages",image:"Messages",category:"Social"),
+         .init(id:"Calendar",image:"Calendar",category:"Productivity"),
+         .init(id:"Photos",image:"Photos",category:"Photography"),
+@@ -28,7 +28,11 @@ struct HomeApplication: Identifiable, Equatable {
+         .init(id:"Compass",image:"Compass",category:"Utilities"),
+         .init(id:"Voice Memos",image:"Voice Memos",category:"Utilities")
+     ]
+-    static let identifiers = Set(all.map(\.id))
++    /// OldOS's own apps plus anything added from Safari or the App Store.
++    static var all: [HomeApplication] {
++        builtIn + OldOSInstalledApps.shared.apps.map { HomeApplication(id: $0.id, image: $0.id, category: "Web") }
++    }
++    static var identifiers: Set<String> { Set(all.map(\.id)) }
+     static func named(_ id:String) -> HomeApplication? { all.first{$0.id == id} }
+ }
+ 
+@@ -144,6 +148,22 @@ struct HomeLayout: Codable, Equatable {
+         dock.removeAll{empty.contains($0.folderID ?? "")}
+         if pages.isEmpty { pages = [[]] }
+     }
++    /// Adds icons for new apps and drops icons for deleted ones, leaving everything else where it was.
++    mutating func reconcile() {
++        let known = HomeApplication.identifiers
++        func keeps(_ node:HomeNode) -> Bool { node.application.map(known.contains) ?? true }
++        pages = pages.map{$0.filter(keeps)}
++        dock = dock.filter(keeps)
++        for id in Array(folders.keys) { folders[id]?.apps.removeAll{!known.contains($0)} }
++        normalize()
++        var present = Set((pages.flatMap{$0}+dock).compactMap(\.application))
++        for folder in folders.values { present.formUnion(folder.apps) }
++        for application in HomeApplication.all where !present.contains(application.id) {
++            let last = pages.count-1
++            let page = pages[last].count < Self.pageCapacity ? last:last+1
++            _ = insert(.app(application.id),in:.page(page),index:Self.pageCapacity)
++        }
++    }
+     private mutating func remove(at location:HomeLocation) {
+         switch location.container {
+         case .page(let page): pages[page].remove(at:location.index)
+@@ -179,9 +199,15 @@ struct HomeLayoutRepository {
+     var defaults: UserDefaults = .standard
+     var key = "OldOS.HomeLayout.v1"
+     func load() -> HomeLayout {
+-        guard let data = defaults.data(forKey:key) else { return .initial }
+-        guard let layout = try? JSONDecoder().decode(HomeLayout.self,from:data), layout.isValid() else {
+-            defaults.set(data,forKey:key+".invalidBackup"); return .initial
++        var fallback = HomeLayout.initial
++        fallback.reconcile()
++        guard let data = defaults.data(forKey:key) else { return fallback }
++        guard var layout = try? JSONDecoder().decode(HomeLayout.self,from:data) else {
++            defaults.set(data,forKey:key+".invalidBackup"); return fallback
++        }
++        layout.reconcile()
++        guard layout.isValid() else {
++            defaults.set(data,forKey:key+".invalidBackup"); return fallback
+         }
+         return layout
+     }
+diff --git a/OldOS/OldOS/HomeScreen/HomeScreen.swift b/OldOS/OldOS/HomeScreen/HomeScreen.swift
+index 24d01f2..62d29e8 100644
+--- a/OldOS/OldOS/HomeScreen/HomeScreen.swift
++++ b/OldOS/OldOS/HomeScreen/HomeScreen.swift
+@@ -145,10 +145,15 @@ struct Controller: View {
+                                 multitasking_controller(current_view: $current_view, apps_scale: $apps_scale, dock_offset: $dock_offset, multitasking_apps: $multitasking_apps, instant_multitasking_change: $instant_multitasking_change, current_multitasking_app: $current_multitasking_app, should_update: $should_update, show_remove: $show_remove, show_multitasking: $show_multitasking, relative_app: "Voice Memos")
+                                 VoiceMemos().padding([.leading, .trailing]).transition(.scale).modifiedForMultitasking2(show_multitasking, instant_multitasking_change, current_multitasking_app == "Voice Memos")
+                             default:
+-                                LockScreen(current_view: $current_view, apps_scale: $apps_scale, dock_offset: $dock_offset, apps_scale_height: $apps_scale_height).id(passcode.lockGeneration).padding([.leading, .trailing])
++                                if OldOSInstalledApps.shared.contains(current_view) {
++                                    multitasking_controller(current_view: $current_view, apps_scale: $apps_scale, dock_offset: $dock_offset, multitasking_apps: $multitasking_apps, instant_multitasking_change: $instant_multitasking_change, current_multitasking_app: $current_multitasking_app, should_update: $should_update, show_remove: $show_remove, show_multitasking: $show_multitasking, relative_app: current_view)
++                                    OldOSWebApp(name: current_view).id(current_view).padding([.leading, .trailing]).transition(.scale).modifiedForMultitasking2(show_multitasking, instant_multitasking_change, current_multitasking_app == current_view)
++                                } else {
++                                    LockScreen(current_view: $current_view, apps_scale: $apps_scale, dock_offset: $dock_offset, apps_scale_height: $apps_scale_height).id(passcode.lockGeneration).padding([.leading, .trailing])
++                                }
+                             }
+                         }
+-                    }.overlay(RetroClockAlertOverlay())
++                    }.overlay(RetroClockAlertOverlay()).modifier(OldOSPlusHost(current_view: $current_view, multitasking_apps: $multitasking_apps))
+                     Spacer().frame(height:1)
+                     home_bar(selectedPage: $selected_page, current_view: $current_view, apps_scale: $apps_scale, dock_offset: $dock_offset, show_multitasking: $show_multitasking, instant_multitasking_change: $instant_multitasking_change, current_multitasking_app: $current_multitasking_app, should_update: $should_update, show_remove: $show_remove, folder_offset: $folder_offset, show_folder: $show_folder).padding(.top).frame(height: 100)
+                 }
+@@ -1066,7 +1071,7 @@ struct search_result_item: View {
+     var application: app_search_id_ext
+     var body: some View {
+         Button(action:{
+-
++            if OldOSInstalledApps.shared.openExternally(application.name) { return }
+             withAnimation(.linear(duration: 0.32)) {
+                 apps_scale = 4
+                 dock_offset = 100
+@@ -1079,7 +1084,7 @@ struct search_result_item: View {
+         }) {
+             VStack(spacing: 0) {
+                 HStack {
+-                    Image(application.name == "Weather" ? "Weather Fahrenheit" : application.name).resizable().scaledToFit().frame(width: 35, height: 35).padding(.leading, 5)
++                    oldOSIcon(application.name == "Weather" ? "Weather Fahrenheit" : application.name).resizable().scaledToFit().frame(width: 35, height: 35).padding(.leading, 5)
+                     Rectangle().fill(Color(red: 250/255, green: 250/255, blue: 250/255)).frame(width: 1, height: 48).offset(x: -2)
+                     Text(application.name).font(.custom("Helvetica Neue Bold", fixedSize: 16)).foregroundColor(.black).offset(x: -2)
+                     Spacer()
+@@ -1140,6 +1145,7 @@ struct app: View {
+     var body: some View {
+         Button(action: {
+             guard canLaunch && launchAllowed() else { return }
++            if OldOSInstalledApps.shared.openExternally(app_name) { return }
+             do {
+                 if !is_folder_app {
+                     withAnimation(.linear(duration: 0.32)) {
+@@ -1159,7 +1165,7 @@ struct app: View {
+                     if pressed {
+                         Rectangle().fill(Color.gray).frame(width: UIScreen.main.bounds.width/(390/60), height: UIScreen.main.bounds.width/(390/60)).cornerRadius(14)
+                     }
+-                    Image(image_name).resizable().scaledToFit().frame(width: UIScreen.main.bounds.width/(390/60))
++                    oldOSIcon(image_name).resizable().scaledToFit().frame(width: UIScreen.main.bounds.width/(390/60))
+                 }
+                 Text(app_name).foregroundColor(.white).font(.custom("Helvetica Neue Medium", fixedSize: 13)).shadow(color: Color.black.opacity(0.9), radius: 0.75, x: 0, y: 1.75).offset(y: -4)
+             }
+@@ -1206,7 +1212,7 @@ struct app_calendar: View {
+                 }}) {
+             VStack {
+                 ZStack {
+-                    Image(image_name).resizable().scaledToFit().frame(width: UIScreen.main.bounds.width/(390/60))
++                    oldOSIcon(image_name).resizable().scaledToFit().frame(width: UIScreen.main.bounds.width/(390/60))
+                     VStack {
+                         Text(getDayOfWeek(date: date)).foregroundColor(.white).font(.custom("Helvetica Neue Medium", fixedSize: 10)).padding(.top, 6).shadow(color: Color.black, radius: 0.2, x: 0, y: 0.75).offset(y: -4).frame(maxWidth: 54).lineLimit(0).minimumScaleFactor(0.8)
+                         Spacer()
+@@ -1295,7 +1301,7 @@ struct multitasking_app: View {
+                         }}}) {
+                 VStack {
+                     ZStack {
+-                        Image(image_name).resizable().scaledToFit().frame(width: UIScreen.main.bounds.width/(390/60))
++                        oldOSIcon(image_name).resizable().scaledToFit().frame(width: UIScreen.main.bounds.width/(390/60))
+                         VStack {
+                             Text(getDayOfWeek(date: date)).foregroundColor(.white).font(.custom("Helvetica Neue Medium", fixedSize: 10)).padding(.top, 6).shadow(color: Color.black, radius: 0.2, x: 0, y: 0.75).offset(y: -4).frame(maxWidth: 54).lineLimit(0).minimumScaleFactor(0.8)
+                             Spacer()
+@@ -1366,7 +1372,7 @@ struct multitasking_app: View {
+                         if pressed {
+                             Rectangle().fill(Color.gray).frame(width: UIScreen.main.bounds.width/(390/60), height: UIScreen.main.bounds.width/(390/60)).cornerRadius(14)
+                         }
+-                        Image(image_name).resizable().scaledToFit().frame(width: UIScreen.main.bounds.width/(390/60))
++                        oldOSIcon(image_name).resizable().scaledToFit().frame(width: UIScreen.main.bounds.width/(390/60))
+ 
+                         VStack {
+                             HStack {
+diff --git a/OldOS/OldOS/Info.plist b/OldOS/OldOS/Info.plist
+index 3e8bc0b..13a63c8 100644
+--- a/OldOS/OldOS/Info.plist
++++ b/OldOS/OldOS/Info.plist
+@@ -42,16 +42,20 @@
+ 	</dict>
+ 	<key>NSAppleMusicUsageDescription</key>
+ 	<string>To view, play, and experience your music in OldOS, please enable access to your music library. </string>
++	<key>NSCalendarsFullAccessUsageDescription</key>
++	<string>To show an alert in OldOS shortly before your calendar events, please enable access to your calendar.</string>
++	<key>NSCalendarsUsageDescription</key>
++	<string>To show an alert in OldOS shortly before your calendar events, please enable access to your calendar.</string>
+ 	<key>NSCameraUsageDescription</key>
+ 	<string>To take photos in OldOS, please enable access to your camera.</string>
+ 	<key>NSContactsUsageDescription</key>
+ 	<string>To view and manage your contacts in OldOS, please enable access to your contacts list.</string>
+ 	<key>NSLocationAlwaysAndWhenInUseUsageDescription</key>
+-	<string>To enable maps to work properly, and see your current wifi network in Settings, please enable access to your location. Then close and re-open the Maps app.</string>
++	<string>To show your local weather, your place in Maps, and your Wi-Fi network in Settings, please enable access to your location.</string>
+ 	<key>NSLocationAlwaysUsageDescription</key>
+-	<string>To enable maps to work properly, and see your current wifi network in Settings, please enable access to your location. Then close and re-open the Maps app.</string>
++	<string>To show your local weather, your place in Maps, and your Wi-Fi network in Settings, please enable access to your location.</string>
+ 	<key>NSLocationWhenInUseUsageDescription</key>
+-	<string>To enable maps to work properly, and see your current wifi network in Settings, please enable access to your location. Then close and re-open the Maps app.</string>
++	<string>To show your local weather, your place in Maps, and your Wi-Fi network in Settings, please enable access to your location.</string>
+ 	<key>NSMicrophoneUsageDescription</key>
+ 	<string>To record your audio while filming a video in OldOS, please in enable microphone access.</string>
+ 	<key>NSPhotoLibraryAddUsageDescription</key>
+diff --git a/OldOS/OldOS/Messages.swift b/OldOS/OldOS/Messages.swift
+index 5009748..ab9b5b6 100644
+--- a/OldOS/OldOS/Messages.swift
++++ b/OldOS/OldOS/Messages.swift
+@@ -8,64 +8,117 @@
+ //Messages, Calendar, Youtube, and Mail are all coming soon. I have my own private version of these which I am currently working on, but decided to include the public version here.
+ 
+ import SwiftUI
++import UIKit
++import Contacts
++import MessageUI
++import EventKit
++import WebKit
++import CoreLocation
++import NetworkExtension
+ 
+ struct Messages: View {
+-    @State var current_nav_view: String = "Main"
+-    @State var forward_or_backward: Bool = false
+-    @State var show_alert:Bool = false
+-    @State var increase_brightness: Bool = false
+-    @State private var alertTask: Task<Void, Never>?
++    @EnvironmentObject private var keyboard: OldOSKeyboardController
++    @ObservedObject private var store = OldOSMessageStore.shared
++    @State private var open_thread: String?
++    @State private var composing = false
++    @State private var editing = false
++    @State private var problem: String?
+     var body: some View {
+         GeometryReader { geometry in
+             ZStack {
+                 VStack(spacing:0) {
+                     status_bar_in_app().frame(minHeight: 24, maxHeight:24).zIndex(1)
+-                    messages_title_bar(title: "Messages").frame(minWidth: geometry.size.width, maxWidth: geometry.size.width, minHeight: 60, maxHeight:60).zIndex(1).disabled(true)
+-                    VStack {
+-                    ForEach(0..<Int(geometry.size.height/80)) {_ in
+-                        Spacer()
+-                        Rectangle().fill(Color(red: 224/255, green: 224/255, blue: 224/255)).frame(height: 1)
+-                    }
+-                    }
+-                }.disabled(true)
+-            }.background(Color.white).compositingGroup().clipped().overlay(ZStack{
+-                if show_alert {
+-                    Color.black.opacity(0.55).transition(.opacity)
+-                    Rectangle().fill(Color.white.opacity(0.25)).frame(width:geometry.size.width-10, height:geometry.size.width).cornerRadius(geometry.size.width/2).blur(radius: 30).transition(.opacity)
+-                    skeumorphic_alert(title:"Messages is Coming Soon", subtitle: "There's still some major issues with Messages I'm working to fix, but I didn't want you to miss out on OldOS. Check back soon.", dismiss_action: {
+-                        increase_brightness = true
+-                        withAnimation(.linear(duration:0.25)){show_alert.toggle()}
+-                        
+-                    }).brightness(increase_brightness == true ? 0.5 : 0).clipped().transition(.asymmetric(insertion: .scale, removal: .opacity))
+-                    //Don't ask me why, but it likes to fade to gray, we set the brightness to 0.5 when removing to restore it to a neutral color.
++                    title_bar.frame(width: geometry.size.width, height: 60).zIndex(1)
++                    ZStack {
++                        if let address = open_thread {
++                            OldOSMessageThread(address: address, problem: $problem).id(address).transition(.move(edge: .trailing))
++                        } else {
++                            thread_list.transition(.move(edge: .leading))
++                        }
++                    }.clipped()
++                }
++                if composing {
++                    VStack(spacing:0) {
++                        status_bar_in_app().frame(minHeight: 24, maxHeight:24)
++                        OldOSNewMessage(isShown: $composing, problem: $problem, sent: { address in open_thread = address })
++                    }.transition(.move(edge: .bottom)).zIndex(2)
++                }
++            }.background(Color.white).compositingGroup().clipped().overlay(ZStack {
++                if let text = problem {
++                    Color.black.opacity(0.55)
++                    skeumorphic_alert(title: "Messages", subtitle: text, dismiss_action: { problem = nil })
+                 }
+             })
+         }.onAppear() {
+             UIScrollView.appearance().bounces = true
+-            alertTask?.cancel()
+-            alertTask = Task<Void, Never> { @MainActor in
+-                try? await Task.sleep(nanoseconds: 1_000_000_000)
+-                if Task.isCancelled { return }
+-
+-                increase_brightness = false
+-                withAnimation(.spring(response: 0.3,
+-                                       dampingFraction: 0.55,
+-                                       blendDuration: 0.25)) {
+-                    show_alert.toggle()
+-                }
+-            }
+         }.onDisappear() {
+             UIScrollView.appearance().bounces = false
+-            alertTask?.cancel()
+-            alertTask = nil
+         }
+     }
++    private var title_bar: some View {
++        messages_title_bar(title: open_thread.map { store.conversation($0)?.name ?? $0 } ?? "Messages", done_action: {
++            withAnimation(.linear(duration: 0.3)) { composing = true }
++        }, show_compose: open_thread == nil).overlay(HStack {
++            if open_thread != nil {
++                tool_bar_rectangle_button(action: {
++                    keyboard.hide()
++                    withAnimation(.linear(duration: 0.28)) { open_thread = nil }
++                }, button_type: .blue_gray, content: "Messages").padding(.leading, 5)
++            } else if !store.conversations.isEmpty {
++                tool_bar_rectangle_button(action: { withAnimation { editing.toggle() } }, button_type: editing ? .blue : .blue_gray, content: editing ? "Done" : "Edit").padding(.leading, 5)
++            }
++            Spacer()
++        })
++    }
++    private var thread_list: some View {
++        ScrollView {
++            VStack(spacing: 0) {
++                if store.conversations.isEmpty {
++                    Text("Tap the button at the top right to write a message. Messages you send from OldOS are listed here.")
++                        .font(.custom("Helvetica Neue Regular", fixedSize: 15)).foregroundColor(.gray)
++                        .multilineTextAlignment(.center).padding(30)
++                }
++                ForEach(store.conversations) { conversation in
++                    HStack(spacing: 0) {
++                        if editing {
++                            Button(action: { withAnimation { store.remove(conversation.address) } }) {
++                                Image("UIRemoveControlMinus").padding(.leading, 10)
++                            }
++                        }
++                        Button(action: {
++                            guard !editing else { return }
++                            withAnimation(.linear(duration: 0.28)) { open_thread = conversation.address }
++                        }) {
++                            VStack(alignment: .leading, spacing: 2) {
++                                HStack {
++                                    Text(conversation.name).font(.custom("Helvetica Neue Bold", fixedSize: 17)).foregroundColor(.black).lineLimit(1)
++                                    Spacer()
++                                    Text(short_date(conversation.messages.last?.date)).font(.custom("Helvetica Neue Regular", fixedSize: 13)).foregroundColor(Color(red: 36/255, green: 112/255, blue: 216/255))
++                                    Image("UITableNext").padding(.trailing, 10)
++                                }
++                                Text(conversation.messages.last?.body ?? "").font(.custom("Helvetica Neue Regular", fixedSize: 14)).foregroundColor(.gray).lineLimit(2).multilineTextAlignment(.leading).padding(.trailing, 30)
++                                Spacer(minLength: 0)
++                                Rectangle().fill(Color(red: 224/255, green: 224/255, blue: 224/255)).frame(height: 1)
++                            }.padding(.top, 8).padding(.leading, 12).frame(height: 76)
++                        }
++                    }
++                }
++            }
++        }.background(Color.white)
++    }
++    private func short_date(_ date: Date?) -> String {
++        guard let date else { return "" }
++        let formatter = DateFormatter()
++        formatter.dateFormat = Calendar.current.isDateInToday(date) ? "h:mm a" : "M/d/yy"
++        return formatter.string(from: date)
++    }
+ }
+ 
+ struct messages_title_bar : View {
+     var title:String
+     public var done_action: (() -> Void)?
+     var show_done: Bool?
++    var show_compose: Bool = true
+     var body :some View {
+         ZStack {
+             LinearGradient(gradient: Gradient(stops: [.init(color:Color(red: 180/255, green: 191/255, blue: 205/255), location: 0.0), .init(color:Color(red: 136/255, green: 155/255, blue: 179/255), location: 0.49), .init(color:Color(red: 128/255, green: 149/255, blue: 175/255), location: 0.49), .init(color:Color(red: 110/255, green: 133/255, blue: 162/255), location: 1.0)]), startPoint: .top, endPoint: .bottom).border_bottom(width: 1, edges: [.bottom], color: Color(red: 45/255, green: 48/255, blue: 51/255)).innerShadowBottom(color: Color(red: 230/255, green: 230/255, blue: 230/255), radius: 0.025)
+@@ -78,9 +131,11 @@ struct messages_title_bar : View {
+                 }
+                 Spacer()
+             }
+-            HStack {
+-                Spacer()
+-                tool_bar_rectangle_button_larger_image(action: {done_action?()}, button_type: .blue_gray, content: "compose", use_image: true).padding(.trailing, 5)
++            if show_compose {
++                HStack {
++                    Spacer()
++                    tool_bar_rectangle_button_larger_image(action: {done_action?()}, button_type: .blue_gray, content: "compose", use_image: true).padding(.trailing, 5)
++                }
+             }
+             
+         }
+@@ -93,3 +148,780 @@ struct Messages_Previews: PreviewProvider {
+         Messages()
+     }
+ }
++
++//MARK: - OldOS+ additions
++//Everything below this line was added on top of The OldOS Project by Zane Kleinberg (CC BY 4.0).
++
++func oldOSTopViewController() -> UIViewController? {
++    let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
++    let scene = scenes.first { $0.activationState == .foregroundActive } ?? scenes.first
++    var top = scene?.windows.first { $0.isKeyWindow }?.rootViewController ?? scene?.windows.first?.rootViewController
++    while let presented = top?.presentedViewController { top = presented }
++    return top
++}
++
++//MARK: Messages storage and sending
++
++struct OldOSSentMessage: Codable, Identifiable, Equatable {
++    var id = UUID()
++    var body: String
++    var date: Date
++}
++
++struct OldOSConversation: Codable, Identifiable, Equatable {
++    var id: String { address }
++    var address: String
++    var name: String
++    var messages: [OldOSSentMessage]
++}
++
++/// iOS never lets an app read the Messages database, so this only holds what was sent from inside OldOS.
++final class OldOSMessageStore: ObservableObject {
++    static let shared = OldOSMessageStore()
++    @Published private(set) var conversations: [OldOSConversation] = []
++    private let key = "OldOS.SentMessages.v1"
++
++    private init() {
++        if let data = UserDefaults.standard.data(forKey: key),
++           let saved = try? JSONDecoder().decode([OldOSConversation].self, from: data) {
++            conversations = saved
++        }
++    }
++
++    func conversation(_ address: String) -> OldOSConversation? {
++        conversations.first { $0.address == address }
++    }
++
++    func record(_ body: String, address: String, name: String) {
++        let message = OldOSSentMessage(body: body, date: Date())
++        var updated = conversation(address) ?? OldOSConversation(address: address, name: name, messages: [])
++        if !name.isEmpty { updated.name = name }
++        updated.messages.append(message)
++        conversations.removeAll { $0.address == address }
++        conversations.insert(updated, at: 0)
++        save()
++    }
++
++    func remove(_ address: String) {
++        conversations.removeAll { $0.address == address }
++        save()
++    }
++
++    private func save() {
++        if let data = try? JSONEncoder().encode(conversations) { UserDefaults.standard.set(data, forKey: key) }
++    }
++}
++
++final class OldOSMessageComposer: NSObject, MFMessageComposeViewControllerDelegate {
++    static let shared = OldOSMessageComposer()
++    enum Outcome { case sent, cancelled, failed, unavailable }
++    private var completion: ((Outcome) -> Void)?
++
++    /// Shows Apple's own message sheet. It sends as iMessage whenever the recipient has it.
++    func send(_ body: String, to address: String, completion: @escaping (Outcome) -> Void) {
++        guard MFMessageComposeViewController.canSendText(), let presenter = oldOSTopViewController() else {
++            completion(.unavailable)
++            return
++        }
++        let sheet = MFMessageComposeViewController()
++        sheet.recipients = [address]
++        sheet.body = body
++        sheet.messageComposeDelegate = self
++        self.completion = completion
++        presenter.present(sheet, animated: true)
++    }
++
++    func messageComposeViewController(_ controller: MFMessageComposeViewController, didFinishWith result: MessageComposeResult) {
++        let finish = completion
++        completion = nil
++        controller.dismiss(animated: true) {
++            switch result {
++            case .sent: finish?(.sent)
++            case .cancelled: finish?(.cancelled)
++            default: finish?(.failed)
++            }
++        }
++    }
++
++    func openRealMessages(_ address: String) {
++        let allowed = CharacterSet(charactersIn: "+0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ@._-")
++        let cleaned = address.addingPercentEncoding(withAllowedCharacters: allowed) ?? ""
++        if let url = URL(string: "sms:\(cleaned)") { UIApplication.shared.open(url) }
++    }
++}
++
++struct OldOSMessageThread: View {
++    @EnvironmentObject private var keyboard: OldOSKeyboardController
++    @ObservedObject private var store = OldOSMessageStore.shared
++    let address: String
++    @Binding var problem: String?
++    @State private var draft = ""
++    private var messages: [OldOSSentMessage] { store.conversation(address)?.messages ?? [] }
++
++    var body: some View {
++        VStack(spacing: 0) {
++            ScrollViewReader { proxy in
++                ScrollView {
++                    VStack(spacing: 10) {
++                        ForEach(messages) { message in
++                            VStack(spacing: 4) {
++                                Text(OldOSMessageThread.stamp.string(from: message.date))
++                                    .font(.custom("Helvetica Neue Medium", fixedSize: 11))
++                                    .foregroundColor(Color(red: 110/255, green: 118/255, blue: 132/255))
++                                OldOSMessageBubble(text: message.body)
++                            }.id(message.id)
++                        }
++                        Button(action: { OldOSMessageComposer.shared.openRealMessages(address) }) {
++                            Text("See replies in Messages")
++                                .font(.custom("Helvetica Neue Bold", fixedSize: 14))
++                                .foregroundColor(Color(red: 62/255, green: 83/255, blue: 131/255))
++                                .padding(.vertical, 8)
++                        }
++                    }.padding(10)
++                }
++                .onAppear { if let last = messages.last { proxy.scrollTo(last.id, anchor: .bottom) } }
++                .onChange(of: messages.count) { _ in
++                    if let last = messages.last { withAnimation { proxy.scrollTo(last.id, anchor: .bottom) } }
++                }
++            }.background(Color(red: 219/255, green: 226/255, blue: 237/255))
++            OldOSMessageInputBar(draft: $draft, enabled: true, send: send)
++        }.padding(.bottom, keyboard.currentHeight)
++    }
++
++    private func send() {
++        let body = draft.trimmingCharacters(in: .whitespacesAndNewlines)
++        guard !body.isEmpty else { return }
++        let name = store.conversation(address)?.name ?? address
++        keyboard.hide()
++        OldOSMessageComposer.shared.send(body, to: address) { outcome in
++            switch outcome {
++            case .sent:
++                store.record(body, address: address, name: name)
++                draft = ""
++            case .cancelled: break
++            case .failed: problem = "Your message could not be sent."
++            case .unavailable: problem = "This iPhone isn't set up to send messages."
++            }
++        }
++    }
++
++    static let stamp: DateFormatter = {
++        let formatter = DateFormatter()
++        formatter.dateFormat = "MMM d, yyyy h:mm a"
++        return formatter
++    }()
++}
++
++struct OldOSMessageBubble: View {
++    let text: String
++    var body: some View {
++        HStack(spacing: 0) {
++            Spacer(minLength: 60)
++            Text(text)
++                .font(.custom("Helvetica Neue Regular", fixedSize: 16))
++                .foregroundColor(.black)
++                .padding(.horizontal, 13).padding(.vertical, 8)
++                .background(
++                    RoundedRectangle(cornerRadius: 16)
++                        .fill(LinearGradient(gradient: Gradient(colors: [Color(red: 214/255, green: 243/255, blue: 170/255), Color(red: 150/255, green: 217/255, blue: 80/255)]), startPoint: .top, endPoint: .bottom))
++                )
++                .overlay(RoundedRectangle(cornerRadius: 16).stroke(Color(red: 104/255, green: 150/255, blue: 58/255), lineWidth: 0.75))
++                .shadow(color: Color.black.opacity(0.25), radius: 1, x: 0, y: 1)
++        }
++    }
++}
++
++struct OldOSMessageInputBar: View {
++    @Binding var draft: String
++    let enabled: Bool
++    let send: () -> Void
++    private var canSend: Bool { enabled && !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
++    var body: some View {
++        HStack(spacing: 8) {
++            OldOSTextField("Text Message", text: $draft, configuration: OldOSKeyboardConfiguration(returnType: .send, dismissesOnReturn: false), height: 22, onSubmit: { if canSend { send() } })
++                .frame(height: 22)
++                .padding(.horizontal, 11).padding(.vertical, 5)
++                .background(Capsule().fill(Color.white))
++                .overlay(Capsule().stroke(Color(red: 120/255, green: 128/255, blue: 140/255), lineWidth: 1))
++            tool_bar_rectangle_button(action: { if canSend { send() } }, button_type: .blue, content: "Send").opacity(canSend ? 1 : 0.5)
++        }
++        .padding(.horizontal, 8)
++        .frame(height: 46)
++        .background(LinearGradient(gradient: Gradient(colors: [Color(red: 226/255, green: 230/255, blue: 236/255), Color(red: 165/255, green: 174/255, blue: 188/255)]), startPoint: .top, endPoint: .bottom))
++    }
++}
++
++struct OldOSNewMessage: View {
++    @EnvironmentObject private var keyboard: OldOSKeyboardController
++    @StateObject private var directory = ContactStore()
++    @Binding var isShown: Bool
++    @Binding var problem: String?
++    var sent: (String) -> Void
++    @State private var recipient = ""
++    @State private var chosen: OldOSRecipient?
++    @State private var draft = ""
++
++    private var matches: [OldOSRecipient] {
++        let query = recipient.trimmingCharacters(in: .whitespaces)
++        guard chosen == nil, !query.isEmpty else { return [] }
++        var found: [OldOSRecipient] = []
++        for contact in directory.contacts {
++            let phones = contact.phoneNumbers.map { $0.value.stringValue }
++            let emails = contact.emailAddresses.map { $0.value as String }
++            for address in phones + emails where contact.name.localizedCaseInsensitiveContains(query) || address.localizedCaseInsensitiveContains(query) {
++                found.append(OldOSRecipient(name: contact.name.isEmpty ? address : contact.name, address: address))
++            }
++            if found.count > 30 { break }
++        }
++        return found
++    }
++
++    private var destination: OldOSRecipient? {
++        if let chosen { return chosen }
++        let typed = recipient.trimmingCharacters(in: .whitespaces)
++        let digits = typed.filter { $0.isNumber }.count
++        return digits >= 3 || typed.contains("@") ? OldOSRecipient(name: typed, address: typed) : nil
++    }
++
++    var body: some View {
++        VStack(spacing: 0) {
++            messages_title_bar(title: "New Message", show_compose: false)
++                .overlay(HStack {
++                    Spacer()
++                    tool_bar_rectangle_button(action: close, button_type: .blue_gray, content: "Cancel").padding(.trailing, 5)
++                })
++                .frame(height: 60)
++            HStack(spacing: 6) {
++                Text("To:").font(.custom("Helvetica Neue Regular", fixedSize: 16)).foregroundColor(.gray)
++                OldOSTextField("", text: $recipient, configuration: OldOSKeyboardConfiguration(returnType: .next, autocapitalization: false, autocorrection: false, dismissesOnReturn: true), height: 22, focusOnAppear: true)
++                    .frame(height: 22)
++            }.padding(.horizontal, 12).frame(height: 42)
++            Rectangle().fill(Color(red: 171/255, green: 171/255, blue: 171/255)).frame(height: 1)
++            ScrollView {
++                VStack(spacing: 0) {
++                    ForEach(matches) { match in
++                        Button(action: { chosen = match; recipient = match.name }) {
++                            VStack(alignment: .leading, spacing: 2) {
++                                Text(match.name).font(.custom("Helvetica Neue Bold", fixedSize: 17)).foregroundColor(.black)
++                                Text(match.address).font(.custom("Helvetica Neue Regular", fixedSize: 13)).foregroundColor(.gray)
++                                Rectangle().fill(Color(red: 224/255, green: 224/255, blue: 224/255)).frame(height: 1).padding(.top, 5)
++                            }.padding(.leading, 12).padding(.top, 6)
++                        }
++                    }
++                }
++            }.frame(maxHeight: .infinity)
++            OldOSMessageInputBar(draft: $draft, enabled: destination != nil, send: send)
++        }
++        .padding(.bottom, keyboard.currentHeight)
++        .background(Color.white)
++        .onChange(of: recipient) { value in if let picked = chosen, picked.name != value { chosen = nil } }
++    }
++
++    private func close() {
++        keyboard.hide()
++        withAnimation(.linear(duration: 0.3)) { isShown = false }
++    }
++
++    private func send() {
++        let body = draft.trimmingCharacters(in: .whitespacesAndNewlines)
++        guard let destination, !body.isEmpty else { return }
++        keyboard.hide()
++        OldOSMessageComposer.shared.send(body, to: destination.address) { outcome in
++            switch outcome {
++            case .sent:
++                OldOSMessageStore.shared.record(body, address: destination.address, name: destination.name)
++                close()
++                sent(destination.address)
++            case .cancelled: break
++            case .failed: problem = "Your message could not be sent."
++            case .unavailable: problem = "This iPhone isn't set up to send messages."
++            }
++        }
++    }
++}
++
++struct OldOSRecipient: Identifiable, Equatable {
++    var id: String { name + "|" + address }
++    var name: String
++    var address: String
++}
++
++//MARK: In-app banners
++
++struct OldOSBanner: Identifiable, Equatable {
++    let id = UUID()
++    var application: String
++    var title: String
++    var message: String
++}
++
++final class OldOSBannerCenter: ObservableObject {
++    static let shared = OldOSBannerCenter()
++    @Published private(set) var current: OldOSBanner?
++    private var waiting: [OldOSBanner] = []
++    private var timer: DispatchWorkItem?
++
++    func post(_ application: String, title: String, message: String) {
++        DispatchQueue.main.async {
++            self.waiting.append(OldOSBanner(application: application, title: title, message: message))
++            if self.current == nil { self.showNext() }
++        }
++    }
++
++    func dismiss() {
++        timer?.cancel()
++        withAnimation(.easeIn(duration: 0.25)) { current = nil }
++        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { if self.current == nil { self.showNext() } }
++    }
++
++    private func showNext() {
++        guard !waiting.isEmpty else { return }
++        let banner = waiting.removeFirst()
++        withAnimation(.easeOut(duration: 0.3)) { current = banner }
++        let work = DispatchWorkItem { [weak self] in self?.dismiss() }
++        timer = work
++        DispatchQueue.main.asyncAfter(deadline: .now() + 5, execute: work)
++    }
++}
++
++/// Sources of banners that iOS allows: this phone's battery and calendar. Other apps' notifications can't be read.
++final class OldOSAlertMonitor {
++    static let shared = OldOSAlertMonitor()
++    private let events = EKEventStore()
++    private var announced = Set<String>()
++    private var lastBatteryStep = 101
++    private var calendarTimer: Timer?
++    private var started = false
++
++    func start() {
++        guard !started else { return }
++        started = true
++        UIDevice.current.isBatteryMonitoringEnabled = true
++        NotificationCenter.default.addObserver(forName: UIDevice.batteryLevelDidChangeNotification, object: nil, queue: .main) { [weak self] _ in self?.checkBattery() }
++        NotificationCenter.default.addObserver(forName: UIDevice.batteryStateDidChangeNotification, object: nil, queue: .main) { [weak self] _ in self?.checkBattery() }
++        checkBattery()
++        let ready: (Bool) -> Void = { [weak self] granted in
++            guard granted else { return }
++            DispatchQueue.main.async { self?.startCalendar() }
++        }
++        if #available(iOS 17.0, *) {
++            events.requestFullAccessToEvents { granted, _ in ready(granted) }
++        } else {
++            events.requestAccess(to: .event) { granted, _ in ready(granted) }
++        }
++    }
++
++    private func checkBattery() {
++        let level = Int((UIDevice.current.batteryLevel * 100).rounded())
++        guard level >= 0 else { return }
++        let state = UIDevice.current.batteryState
++        if state == .charging || state == .full { lastBatteryStep = 101; return }
++        for step in [10, 20] where level <= step && lastBatteryStep > step {
++            lastBatteryStep = step
++            OldOSBannerCenter.shared.post("Settings", title: "Low Battery", message: "\(level)% of battery remaining")
++            return
++        }
++    }
++
++    private func startCalendar() {
++        checkCalendar()
++        calendarTimer = Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { [weak self] _ in self?.checkCalendar() }
++    }
++
++    private func checkCalendar() {
++        let now = Date()
++        let soon = now.addingTimeInterval(15 * 60)
++        let predicate = events.predicateForEvents(withStart: now, end: soon, calendars: nil)
++        for event in events.events(matching: predicate) where !event.isAllDay {
++            guard let start = event.startDate, start > now, start <= soon else { continue }
++            let key = (event.eventIdentifier ?? event.title ?? "") + "\(start.timeIntervalSince1970)"
++            guard announced.insert(key).inserted else { continue }
++            let minutes = max(1, Int((start.timeIntervalSince(now) / 60).rounded()))
++            OldOSBannerCenter.shared.post("Calendar", title: event.title ?? "Event", message: "In \(minutes) minute\(minutes == 1 ? "" : "s")")
++        }
++    }
++}
++
++struct OldOSBannerView: View {
++    let banner: OldOSBanner
++    var body: some View {
++        HStack(spacing: 9) {
++            oldOSIcon(HomeApplication.named(banner.application)?.image ?? banner.application)
++                .resizable().scaledToFit().frame(width: 30, height: 30)
++            VStack(alignment: .leading, spacing: 1) {
++                Text(banner.title).font(.custom("Helvetica Neue Bold", fixedSize: 15)).foregroundColor(.white).lineLimit(1)
++                Text(banner.message).font(.custom("Helvetica Neue Regular", fixedSize: 13)).foregroundColor(Color.white.opacity(0.85)).lineLimit(1)
++            }
++            Spacer(minLength: 0)
++        }
++        .padding(.horizontal, 10)
++        .frame(height: 44)
++        .background(LinearGradient(gradient: Gradient(colors: [Color(red: 84/255, green: 88/255, blue: 96/255), Color(red: 24/255, green: 26/255, blue: 30/255)]), startPoint: .top, endPoint: .bottom))
++        .overlay(Rectangle().fill(Color.black).frame(height: 1), alignment: .bottom)
++        .shadow(color: Color.black.opacity(0.6), radius: 3, x: 0, y: 2)
++    }
++}
++
++/// Draws banners and the delete-app alert over whatever OldOS is showing.
++struct OldOSPlusHost: ViewModifier {
++    @Binding var current_view: String
++    @Binding var multitasking_apps: [String]
++    @EnvironmentObject private var mail: EmailManager
++    @ObservedObject private var banners = OldOSBannerCenter.shared
++    @ObservedObject private var installed = OldOSInstalledApps.shared
++    @State private var unread = 0
++
++    func body(content: Content) -> some View {
++        content
++            .overlay(alignment: .top) {
++                if let banner = banners.current {
++                    Button(action: { open(banner) }) { OldOSBannerView(banner: banner) }
++                        .padding([.leading, .trailing]).padding(.top, 24)
++                        .transition(.move(edge: .top).combined(with: .opacity))
++                }
++            }
++            .overlay {
++                if let name = installed.pendingRemoval {
++                    ZStack {
++                        Color.black.opacity(0.45).ignoresSafeArea()
++                        skeumorphic_alert(title: "Delete \u{201C}\(name)\u{201D}?", subtitle: "This removes the icon from OldOS. It does not delete the real app.",
++                                          dismiss_action: { installed.remove(name) },
++                                          secondary_title: "Cancel",
++                                          secondary_action: { installed.pendingRemoval = nil })
++                    }
++                }
++            }
++            .onChange(of: mail.total_unread_quantity) { count in
++                if count > unread { OldOSBannerCenter.shared.post("Mail", title: "Mail", message: "\(count) unread message\(count == 1 ? "" : "s")") }
++                unread = count
++            }
++            .onChange(of: installed.apps) { _ in
++                multitasking_apps.removeAll { HomeApplication.named($0) == nil }
++            }
++    }
++
++    private func open(_ banner: OldOSBanner) {
++        banners.dismiss()
++        guard !OldOSPasscodeStore.shared.isLocked, current_view != "LS", HomeApplication.named(banner.application) != nil else { return }
++        withAnimation(.linear(duration: 0.32)) { current_view = banner.application }
++    }
++}
++
++//MARK: Apps added to the OldOS home screen
++
++struct OldOSInstalledApp: Codable, Identifiable, Equatable {
++    var id: String
++    var address: String
++    var storeAddress: String?
++    var opensInside: Bool { storeAddress == nil }
++}
++
++extension Notification.Name {
++    static let oldOSInstalledAppsChanged = Notification.Name("OldOSInstalledAppsChanged")
++}
++
++final class OldOSInstalledApps: ObservableObject {
++    static let shared = OldOSInstalledApps()
++    @Published private(set) var apps: [OldOSInstalledApp] = []
++    @Published var pendingRemoval: String?
++    private var icons: [String: UIImage] = [:]
++    private var webViews: [String: WKWebView] = [:]
++    private let key = "OldOS.InstalledApps.v1"
++
++    private init() {
++        if let data = UserDefaults.standard.data(forKey: key),
++           let saved = try? JSONDecoder().decode([OldOSInstalledApp].self, from: data) {
++            apps = saved
++        }
++    }
++
++    func contains(_ name: String) -> Bool { apps.contains { $0.id == name } }
++
++    //MARK: Adding
++
++    /// Safari's "Add to Home Screen".
++    func addPage(from webView: WKWebView) {
++        guard let url = webView.url, let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https" else {
++            OldOSBannerCenter.shared.post("Safari", title: "Safari", message: "Open a web page first")
++            return
++        }
++        let title = OldOSInstalledApps.shortName(webView.title ?? "") ?? url.host ?? "Web Page"
++        let script = "(function(){var l=document.querySelector('link[rel~=\"apple-touch-icon\"],link[rel~=\"apple-touch-icon-precomposed\"]');return l?l.href:'';})()"
++        webView.evaluateJavaScript(script) { value, _ in
++            var candidates: [URL] = []
++            if let text = value as? String, let link = URL(string: text) { candidates.append(link) }
++            if let host = url.host, let common = URL(string: "https://\(host)/apple-touch-icon.png") { candidates.append(common) }
++            self.add(name: title, address: url.absoluteString, storeAddress: nil, icons: candidates)
++        }
++    }
++
++    /// The App Store's price button: iOS does the install, OldOS adds an icon that opens the real app.
++    func addStoreApp(id: Int, name: String, artwork: URL) {
++        let short = OldOSInstalledApps.shortName(name) ?? name
++        let store = "itms-apps://apple.com/app/id\(id)"
++        add(name: short, address: OldOSInstalledApps.launchAddress(for: short) ?? store, storeAddress: store, icons: [artwork])
++    }
++
++    private func add(name: String, address: String, storeAddress: String?, icons candidates: [URL]) {
++        let duplicate = apps.first { storeAddress == nil ? $0.address == address : $0.storeAddress == storeAddress }
++        if let duplicate {
++            OldOSBannerCenter.shared.post(duplicate.id, title: duplicate.id, message: "Already on your Home Screen")
++            return
++        }
++        guard apps.count < 100 else {
++            OldOSBannerCenter.shared.post("App Store", title: "Home Screen Full", message: "Delete an added icon first")
++            return
++        }
++        download(candidates) { image in
++            let id = self.uniqueName(name)
++            self.saveIcon(OldOSInstalledApps.drawIcon(image, name: id), for: id)
++            self.apps.append(OldOSInstalledApp(id: id, address: address, storeAddress: storeAddress))
++            self.persist()
++            OldOSBannerCenter.shared.post(id, title: id, message: "Added to your Home Screen")
++        }
++    }
++
++    func remove(_ name: String) {
++        pendingRemoval = nil
++        apps.removeAll { $0.id == name }
++        webViews[name] = nil
++        icons[name] = nil
++        try? FileManager.default.removeItem(at: iconURL(name))
++        persist()
++    }
++
++    private func persist() {
++        if let data = try? JSONEncoder().encode(apps) { UserDefaults.standard.set(data, forKey: key) }
++        NotificationCenter.default.post(name: .oldOSInstalledAppsChanged, object: nil)
++    }
++
++    private func uniqueName(_ name: String) -> String {
++        let taken = HomeApplication.identifiers.union(["LS", "HS"])
++        var result = name
++        var number = 2
++        while taken.contains(result) { result = "\(name) \(number)"; number += 1 }
++        return result
++    }
++
++    static func shortName(_ title: String) -> String? {
++        let first = title.components(separatedBy: CharacterSet(charactersIn: ":|\u{2013}\u{2014}\u{00B7}")).first ?? title
++        let name = (first.components(separatedBy: " - ").first ?? first).trimmingCharacters(in: .whitespacesAndNewlines)
++        return name.isEmpty ? nil : String(name.prefix(14)).trimmingCharacters(in: .whitespaces)
++    }
++
++    //MARK: Opening
++
++    /// Returns true when the icon belongs to a real iPhone app, which iOS then opens outside OldOS.
++    func openExternally(_ name: String) -> Bool {
++        guard let item = apps.first(where: { $0.id == name }), let store = item.storeAddress else { return false }
++        guard let url = URL(string: item.address) else { return true }
++        UIApplication.shared.open(url, options: [:]) { opened in
++            if !opened, item.address != store, let fallback = URL(string: store) { UIApplication.shared.open(fallback) }
++        }
++        return true
++    }
++
++    /// If a guess here is wrong, openExternally falls back to the App Store page, which has an Open button.
++    private static func launchAddress(for name: String) -> String? {
++        let known = [
++            "instagram": "instagram://", "youtube": "youtube://", "spotify": "spotify://", "facebook": "fb://",
++            "messenger": "fb-messenger://", "whatsapp": "whatsapp://", "snapchat": "snapchat://", "discord": "discord://",
++            "reddit": "reddit://", "netflix": "nflx://", "gmail": "googlegmail://", "google maps": "comgooglemaps://",
++            "google chrome": "googlechrome://", "telegram": "tg://", "twitch": "twitch://", "pinterest": "pinterest://",
++            "uber": "uber://", "waze": "waze://", "slack": "slack://", "shazam": "shazam://", "linkedin": "linkedin://",
++            "paypal": "paypal://", "venmo": "venmo://", "x": "twitter://", "zoom": "zoomus://"
++        ]
++        let lower = name.lowercased()
++        if let exact = known[lower] { return exact }
++        return known.first { $0.key.count > 3 && lower.hasPrefix($0.key + " ") }?.value
++    }
++
++    func webView(for name: String) -> WKWebView? {
++        guard let item = apps.first(where: { $0.id == name }), item.opensInside, let url = URL(string: item.address) else { return nil }
++        if let existing = webViews[name] { return existing }
++        let configuration = WKWebViewConfiguration()
++        configuration.allowsInlineMediaPlayback = true
++        let view = WKWebView(frame: .zero, configuration: configuration)
++        view.allowsBackForwardNavigationGestures = true
++        view.uiDelegate = OldOSWebAppDelegate.shared
++        view.load(URLRequest(url: url))
++        webViews[name] = view
++        return view
++    }
++
++    //MARK: Icons
++
++    func icon(for name: String) -> UIImage? {
++        if let cached = icons[name] { return cached }
++        guard contains(name) else { return nil }
++        let image = UIImage(contentsOfFile: iconURL(name).path) ?? OldOSInstalledApps.drawIcon(nil, name: name)
++        icons[name] = image
++        return image
++    }
++
++    private func iconURL(_ name: String) -> URL {
++        let folder = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("OldOSIcons", isDirectory: true)
++        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
++        let file = Data(name.utf8).map { String(format: "%02x", $0) }.joined()
++        return folder.appendingPathComponent(file + ".png")
++    }
++
++    private func saveIcon(_ image: UIImage, for name: String) {
++        icons[name] = image
++        try? image.pngData()?.write(to: iconURL(name))
++    }
++
++    private func download(_ candidates: [URL], completion: @escaping (UIImage?) -> Void) {
++        guard let url = candidates.first else {
++            DispatchQueue.main.async { completion(nil) }
++            return
++        }
++        var request = URLRequest(url: url)
++        request.timeoutInterval = 8
++        URLSession.shared.dataTask(with: request) { data, _, _ in
++            if let data, let image = UIImage(data: data), image.size.width >= 32 {
++                DispatchQueue.main.async { completion(image) }
++            } else {
++                self.download(Array(candidates.dropFirst()), completion: completion)
++            }
++        }.resume()
++    }
++
++    private static func drawIcon(_ image: UIImage?, name: String) -> UIImage {
++        let size = CGSize(width: 180, height: 180)
++        let format = UIGraphicsImageRendererFormat()
++        format.scale = 1
++        format.opaque = false
++        return UIGraphicsImageRenderer(size: size, format: format).image { context in
++            let bounds = CGRect(origin: .zero, size: size)
++            UIBezierPath(roundedRect: bounds, cornerRadius: 31).addClip()
++            if let image {
++                UIColor.white.setFill()
++                context.fill(bounds)
++                image.draw(in: bounds)
++            } else {
++                UIColor(red: 0.27, green: 0.42, blue: 0.62, alpha: 1).setFill()
++                context.fill(bounds)
++                let letter = String(name.prefix(1)).uppercased() as NSString
++                let style: [NSAttributedString.Key: Any] = [.font: UIFont.boldSystemFont(ofSize: 104), .foregroundColor: UIColor.white]
++                let measured = letter.size(withAttributes: style)
++                letter.draw(at: CGPoint(x: (size.width - measured.width) / 2, y: (size.height - measured.height) / 2), withAttributes: style)
++            }
++            UIColor.white.withAlphaComponent(0.2).setFill()
++            UIBezierPath(ovalIn: CGRect(x: -60, y: -150, width: 300, height: 235)).fill()
++        }
++    }
++}
++
++final class OldOSWebAppDelegate: NSObject, WKUIDelegate {
++    static let shared = OldOSWebAppDelegate()
++    func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration, for navigationAction: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
++        webView.load(navigationAction.request)
++        return nil
++    }
++}
++
++/// An app icon by name: one of OldOS's own pictures, or the saved icon of something added later.
++func oldOSIcon(_ name: String) -> Image {
++    if let added = OldOSInstalledApps.shared.icon(for: name) { return Image(uiImage: added) }
++    return Image(name)
++}
++
++struct OldOSWebAppHolder: UIViewRepresentable {
++    let webView: WKWebView
++    func makeUIView(context: Context) -> UIView { UIView() }
++    func updateUIView(_ holder: UIView, context: Context) {
++        guard webView.superview !== holder else { return }
++        webView.removeFromSuperview()
++        webView.frame = holder.bounds
++        webView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
++        holder.addSubview(webView)
++    }
++}
++
++struct OldOSWebApp: View {
++    let name: String
++    var body: some View {
++        VStack(spacing: 0) {
++            status_bar_in_app().frame(minHeight: 24, maxHeight: 24).zIndex(1)
++            if let webView = OldOSInstalledApps.shared.webView(for: name) {
++                OldOSWebAppHolder(webView: webView)
++            } else {
++                Color.black
++            }
++        }.background(Color.black)
++    }
++}
++
++//MARK: Location and Wi-Fi name
++
++final class OldOSLocation: NSObject, CLLocationManagerDelegate {
++    static let shared = OldOSLocation()
++    private let manager = CLLocationManager()
++    private var waiting: [(CLLocation?) -> Void] = []
++
++    private override init() {
++        super.init()
++        manager.delegate = self
++        manager.desiredAccuracy = kCLLocationAccuracyKilometer
++    }
++
++    func request(_ completion: @escaping (CLLocation?) -> Void) {
++        DispatchQueue.main.async {
++            self.waiting.append(completion)
++            self.proceed()
++        }
++    }
++
++    private func proceed() {
++        guard !waiting.isEmpty else { return }
++        switch manager.authorizationStatus {
++        case .notDetermined: manager.requestWhenInUseAuthorization()
++        case .authorizedWhenInUse, .authorizedAlways: manager.requestLocation()
++        default: finish(nil)
++        }
++    }
++
++    private func finish(_ location: CLLocation?) {
++        let callbacks = waiting
++        waiting = []
++        callbacks.forEach { $0(location) }
++    }
++
++    func locationManagerDidChangeAuthorization(_ manager: CLLocationManager) {
++        if manager.authorizationStatus != .notDetermined { proceed() }
++    }
++    func locationManager(_ manager: CLLocationManager, didUpdateLocations locations: [CLLocation]) { finish(locations.last) }
++    func locationManager(_ manager: CLLocationManager, didFailWithError error: Error) { finish(manager.location) }
++}
++
++/// The current network's name. Needs location permission and the Access Wi-Fi Information entitlement,
++/// which only a paid Apple Developer account can sign.
++final class OldOSWiFi {
++    static let shared = OldOSWiFi()
++    private let manager = CLLocationManager()
++    private var name: String?
++    private var lastLookup = Date.distantPast
++    private var asked = false
++
++    var currentName: String? {
++        refresh()
++        return name
++    }
++
++    private func refresh() {
++        switch manager.authorizationStatus {
++        case .notDetermined:
++            if !asked { asked = true; manager.requestWhenInUseAuthorization() }
++            return
++        case .authorizedWhenInUse, .authorizedAlways: break
++        default: name = nil; return
++        }
++        guard Date().timeIntervalSince(lastLookup) > 2 else { return }
++        lastLookup = Date()
++        NEHotspotNetwork.fetchCurrent { network in
++            let found = network?.ssid
++            DispatchQueue.main.async { self.name = found }
++        }
++    }
++}
+diff --git a/OldOS/OldOS/Phone.swift b/OldOS/OldOS/Phone.swift
+index 07ffe2a..f26b484 100644
+--- a/OldOS/OldOS/Phone.swift
++++ b/OldOS/OldOS/Phone.swift
+@@ -1028,12 +1028,29 @@ class ContactStore: ObservableObject {
+     @Published var contacts: [CNContact] = []
+     @Published var error: Error? = nil
+ 
++    private let store = CNContactStore()
++    private var changes: NSObjectProtocol?
++
+     init() {
++        // iOS posts this whenever a contact changes anywhere on the phone, including through iCloud.
++        changes = NotificationCenter.default.addObserver(forName: .CNContactStoreDidChange, object: nil, queue: .main) { [weak self] _ in self?.fetch() }
+         fetch()
+     }
++    deinit {
++        if let changes { NotificationCenter.default.removeObserver(changes) }
++    }
+     func fetch() {
++        switch CNContactStore.authorizationStatus(for: .contacts) {
++        case .notDetermined:
++            store.requestAccess(for: .contacts) { [weak self] granted, _ in
++                if granted { DispatchQueue.main.async { self?.load() } }
++            }
++        case .denied, .restricted: break
++        default: load()
++        }
++    }
++    private func load() {
+         do {
+-            let store = CNContactStore()
+             let keysToFetch = [CNContactGivenNameKey as CNKeyDescriptor,
+                                CNContactMiddleNameKey as CNKeyDescriptor,
+                                CNContactFamilyNameKey as CNKeyDescriptor,
+@@ -1061,7 +1078,8 @@ class ContactStore: ObservableObject {
+                    }
+                }
+             
+-            self.contacts = results
++            var seen = Set<String>()
++            self.contacts = results.filter { seen.insert($0.identifier).inserted }
+         } catch {
+             self.error = error
+         }
+diff --git a/OldOS/OldOS/Safari.swift b/OldOS/OldOS/Safari.swift
+index f86cd64..afbdbef 100644
+--- a/OldOS/OldOS/Safari.swift
++++ b/OldOS/OldOS/Safari.swift
+@@ -200,6 +200,11 @@ struct Safari: View {
+                                     show_save_bookmark.toggle()
+                                 }
+                             }
++                        }, home_action:{
++                            withAnimation(.linear(duration:0.25)) {
++                                show_share.toggle()
++                            }
++                            OldOSInstalledApps.shared.addPage(from: currentStore.webView)
+                         }).frame(minHeight: geometry.size.height*(0.58), maxHeight: geometry.size.height*(0.58))
+                     }.transition(.asymmetric(insertion: .move(edge:.bottom), removal: .move(edge:.bottom)))
+                }//We nest this in a VStack to get around type check errors
+@@ -397,6 +402,7 @@ class bookmarks_observer: ObservableObject {
+ struct share_view: View {
+     public var cancel_action: (() -> Void)?
+     public var bookmark_action: (() -> Void)?
++    public var home_action: (() -> Void)?
+     private let background_gradient = LinearGradient(gradient: Gradient(colors: [Color.init(red: 70/255, green: 73/255, blue: 81/255), Color.init(red: 70/255, green: 73/255, blue: 81/255)]), startPoint: .top, endPoint: .bottom)
+     var body: some View {
+         GeometryReader {geometry in
+@@ -416,6 +422,7 @@ struct share_view: View {
+                         }.padding([.leading, .trailing], 25).frame(minHeight: 50, maxHeight:50)
+                     }.padding([.bottom], 2.5).padding(.top, 28)
+                     Button(action:{
++                        home_action?()
+                     }){
+                         ZStack {
+                             RoundedRectangle(cornerRadius: 12).fill(Color.clear).overlay(RoundedRectangle(cornerRadius: 12).stroke(LinearGradient(gradient: Gradient(colors:[Color.init(red: 83/255, green: 83/255, blue: 83/255),Color.init(red: 143/255, green: 143/255, blue: 143/255)]), startPoint: .top, endPoint: .bottom), lineWidth: 0.5)).ps_innerShadow(.roundedRectangle(12, background_gradient), radius:5/3, offset: CGPoint(0, 1/3), intensity: 1)
+diff --git a/OldOS/OldOS/Settings.swift b/OldOS/OldOS/Settings.swift
+index 243be11..d20c99e 100644
+--- a/OldOS/OldOS/Settings.swift
++++ b/OldOS/OldOS/Settings.swift
+@@ -233,11 +233,12 @@ struct wifi_view: View {
+                     }
+                 }
+             }.onAppear() {
+-                if getWiFiSsid() != nil {
++                if getWiFiSsid() != nil, wifi_networks.count == 1 {
+                     wifi_networks.insert(list_row(title: getWiFiSsid() ?? "", image: "TWPickerTableCellChecked", content: AnyView(connected_content()), destination:nil, selected: true), at: 0)
+                 }
+             }  .onReceive(timer) { _ in
+                 if getWiFiSsid() != nil {
++                    if wifi_networks.count == 2, wifi_networks[0].title != getWiFiSsid() { wifi_networks.remove(at: 0) }
+                     if wifi_networks.count == 1 {
+                         wifi_networks.insert(list_row(title: getWiFiSsid() ?? "", image: "TWPickerTableCellChecked", content: AnyView(connected_content()), destination:nil, selected: true), at: 0)
+                     }
+@@ -2395,20 +2396,9 @@ extension View {
+ }
+ 
+ func getWiFiSsid() -> String? {
+-    var ssid: String?
+-    if let interfaces = CNCopySupportedInterfaces() as NSArray? {
+-        for interface in interfaces {
+-            if let interfaceInfo = CNCopyCurrentNetworkInfo(interface as! CFString) as NSDictionary? {
+-                ssid = interfaceInfo[kCNNetworkInfoKeySSID as String] as? String
+-                break
+-            }
+-        }
+-    }
+-    return ssid
++    OldOSWiFi.shared.currentName
+ }
+ 
+-
+-
+ struct settings_main_list : View {
+     var horizontalSpacing: CGFloat = 12
+     var body: some View {
+diff --git a/OldOS/OldOS/Weather.swift b/OldOS/OldOS/Weather.swift
+index 6662078..b80e04f 100644
+--- a/OldOS/OldOS/Weather.swift
++++ b/OldOS/OldOS/Weather.swift
+@@ -11,6 +11,7 @@ import SwiftUIPager
+ import MapKit
+ import Combine
+ import Foundation
++import CoreLocation
+ 
+ struct Weather: View, Equatable {
+     
+@@ -37,6 +38,7 @@ struct Weather: View, Equatable {
+         
+         // Because of how our observable array works, empty values will result in breaking the application. With this approach, we never have an empty array. I'd say it would be wildy inefficent if we we're initialising our array with data from the web, but because we are pulling from userdefaults its almost instant and unnoticable. It appears this is how Apple actually does it in the Weather app.
+         let userDefaults = UserDefaults.standard
++        WeatherObserver.addCurrentLocationOnce()
+         var weather = (userDefaults.object(forKey: "weather_cities") as? [String:String] ?? ["0":""]).sorted(by: <)
+         var mode = userDefaults.object(forKey: "weather_mode") as? String ?? "imperial"
+         if weather.count >= 1 {
+@@ -304,6 +306,19 @@ struct new_location_search: View {
+                 VStack(spacing: 0) {
+                     search_text_title_bar(search: $search, top_text:is_validating ? "Validating City..." : "Type the City, State, or ZIP code:", cancel_action: {withAnimation(){show_add_location.toggle()}}, show_cancel: true).frame(minHeight: 90, maxHeight: 90)
+                     NoSepratorList_NonLazy {
++                        if search.isEmpty && weather_data.array.count < 9 && !weather_data.array.contains(where: { $0.isCurrentLocation }) {
++                            Button(action: {
++                                let mode = UserDefaults.standard.object(forKey: "weather_mode") as? String ?? "imperial"
++                                weather_data.array.insert(WeatherObserver(location: WeatherObserver.currentLocation, mode: mode), at: 0)
++                                WeatherObserver.save(weather_data.array.map { $0.full_location })
++                                withAnimation(){show_add_location.toggle()}
++                            }) {
++                                HStack {
++                                    Text("Current Location").font(.custom("Helvetica Neue Bold", fixedSize: 20)).foregroundColor(.black).lineLimit(1)
++                                    Spacer()
++                                }.padding(.leading, 9).frame(height: 44)
++                            }
++                        }
+                         ForEach(city_list, id: \.id) { index in
+                             Button(action: {
+                                 if weather_data.array.count < 9 {
+@@ -757,6 +772,26 @@ class WeatherObserver: ObservableObject, Identifiable, Equatable {
+ 
+     var id = UUID()
+ 
++    private let geocoder = CLGeocoder()
++    /// Saved in place of a city name for the page that follows the phone.
++    static let currentLocation = "__current_location__"
++    var isCurrentLocation: Bool { originalQuery == WeatherObserver.currentLocation }
++
++    static func addCurrentLocationOnce() {
++        let defaults = UserDefaults.standard
++        guard !defaults.bool(forKey: "weather_current_location_added") else { return }
++        defaults.set(true, forKey: "weather_current_location_added")
++        let saved = (defaults.object(forKey: "weather_cities") as? [String:String] ?? [:]).sorted(by: <).map { $0.value }
++        let cities = [currentLocation] + saved.filter { !$0.isEmpty && $0 != currentLocation }.prefix(8)
++        save(cities)
++    }
++
++    static func save(_ cities: [String]) {
++        var result = [String:String]()
++        for (index, city) in cities.enumerated() { result["\(index)"] = city }
++        UserDefaults.standard.set(result, forKey: "weather_cities")
++    }
++
+     init(location: String, mode: String) {
+         self.originalQuery = location
+         self.mode = mode
+@@ -767,6 +802,7 @@ class WeatherObserver: ObservableObject, Identifiable, Equatable {
+             let substring = location[..<index]
+             self.location_string = String(substring)
+         }
++        if location == WeatherObserver.currentLocation { self.location_string = "Current Location" }
+ 
+         refresh()
+     }
+@@ -788,7 +824,28 @@ class WeatherObserver: ObservableObject, Identifiable, Equatable {
+         refresh()
+     }
+ 
++    private func loadCurrentLocation(mode: String) {
++        OldOSLocation.shared.request { [weak self] location in
++            guard let self else { return }
++            guard let location else {
++                self.last_updated_text = "Turn on Location for OldOS in Settings"
++                return
++            }
++            self.latitude = location.coordinate.latitude
++            self.longitude = location.coordinate.longitude
++            self.fetchForecastAndCurrent(mode: mode)
++            self.geocoder.reverseGeocodeLocation(location) { places, _ in
++                guard let place = places?.first, let name = place.locality ?? place.administrativeArea else { return }
++                DispatchQueue.main.async { self.location_string = name }
++            }
++        }
++    }
++
+     private func geocodeAndLoad(query: String, mode: String) {
++        if query == WeatherObserver.currentLocation {
++            loadCurrentLocation(mode: mode)
++            return
++        }
+         guard !query.isEmpty,
+               let encoded = query.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed),
+               let url = URL(string: "https://geocoding-api.open-meteo.com/v1/search?name=\(encoded)&count=1&language=en&format=json")

@@ -1,0 +1,82 @@
+name: Build OldOS Plus
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+env:
+  # The exact OldOS version the patch was written for (2.0 build 9 source).
+  OLDOS_COMMIT: 7792e45f2c2bf12d9b2112b68b526072794627e2
+
+jobs:
+  build:
+    runs-on: macos-26
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Download OldOS
+        run: |
+          curl -fsSL --retry 3 -o oldos.tar.gz "https://codeload.github.com/zzanehip/The-OldOS-Project/tar.gz/$OLDOS_COMMIT"
+          mkdir src
+          tar xzf oldos.tar.gz -C src --strip-components 1
+
+      - name: Add the new features
+        working-directory: src
+        run: patch -p1 --batch < ../oldos-plus.patch
+
+      - name: Build
+        run: |
+          set -o pipefail
+          xcodebuild -version
+          xcodebuild build \
+            -project src/OldOS/OldOS.xcodeproj \
+            -scheme OldOS \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath build \
+            -skipPackagePluginValidation -skipMacroValidation \
+            COMPILER_INDEX_STORE_ENABLE=NO \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
+            > build.log 2>&1 || {
+              grep -E 'error:|BUILD FAILED' build.log | sort -u | head -60 | tee errors.txt
+              { echo '### Build errors'; echo '```'; cat errors.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+              exit 1
+            }
+          tail -3 build.log
+
+      - name: Make the IPA
+        run: |
+          APP=$(find build/Build/Products/Release-iphoneos -maxdepth 1 -name '*.app' | head -1)
+          test -n "$APP"
+          OWNER=$(echo "$GITHUB_REPOSITORY_OWNER" | tr '[:upper:]' '[:lower:]' | tr -cd 'a-z0-9')
+          PLIST="$APP/Info.plist"
+          /usr/libexec/PlistBuddy -c "Set :CFBundleIdentifier com.$OWNER.oldosplus" "$PLIST"
+          /usr/libexec/PlistBuddy -c "Set :CFBundleDisplayName OldOS Plus" "$PLIST" || /usr/libexec/PlistBuddy -c "Add :CFBundleDisplayName string 'OldOS Plus'" "$PLIST"
+          # A placeholder signature, so the signing tool can see that OldOS wants the Wi-Fi name permission.
+          if [ -d "$APP/Frameworks" ]; then
+            find "$APP/Frameworks" -maxdepth 1 \( -name '*.framework' -o -name '*.dylib' \) -exec codesign --force --sign - {} \;
+          fi
+          codesign --force --sign - --entitlements src/OldOS/OldOS/OldOS.entitlements "$APP"
+          mkdir -p Payload
+          cp -R "$APP" Payload/
+          zip -qry OldOS-Plus.ipa Payload
+          ls -lh OldOS-Plus.ipa
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: OldOS-Plus
+          path: OldOS-Plus.ipa
+          if-no-files-found: error
+
+      - if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-log
+          path: build.log
+          if-no-files-found: ignore
