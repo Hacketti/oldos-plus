@@ -4,8 +4,9 @@ An add-on for [The OldOS Project](https://github.com/zzanehip/The-OldOS-Project)
 
 ## What it adds
 
-- **Messages:** write to a contact in OldOS and send through Apple's message sheet, which uses iMessage when it can. New texts appear too, once you set up the automation below.
-- **Home Screen apps:** Safari's Add to Home Screen, and icons for real apps from the App Store. Hold an icon and tap the X to delete it.
+- **Messages:** send and receive texts inside OldOS, once you set up the two shortcuts below. Sending uses iMessage when it can.
+- **YouTube account:** your subscriptions, playlists, liked videos and uploads.
+- **Home Screen apps:** Safari's Add to Home Screen, and real App Store apps installed without leaving OldOS. Hold an icon and tap the X to delete it.
 - **Alerts:** banners for low battery and upcoming calendar events, plus OldOS's own clock alarms and timers.
 - **Weather:** a page for your current location.
 - **Settings:** the name of your Wi-Fi network.
@@ -41,28 +42,63 @@ If it has a red X, the errors are listed on the run's page.
 
 Open `OldOS-Plus.ipa` in Sideloadly and sign it with your paid developer account.
 
-If Settings shows no Wi-Fi name, open Certificates, Identifiers & Profiles at developer.apple.com, find this app's identifier, tick **Access Wi-Fi Information**, save, and install again.
+## Send texts inside OldOS
+
+Needs iOS 27. iOS doesn't let an app send texts by itself, so OldOS posts a silent notification and Shortcuts does the sending.
+
+1. In Shortcuts, tap Library > Automation > **+**, then Automation > **Notification**.
+2. Set the app to **OldOS Plus**.
+3. Add a filter: **Title** contains `OldOS Send`. **Don't skip this,** or other OldOS alerts could be sent as texts.
+4. Turn **Confirm Before Run** off.
+5. Add the action **Send Message**.
+   - Message: Notification, then tap it and choose **Body**
+   - Recipients: Notification, then tap it and choose **Subtitle**
+   - Open the arrow and turn **Show Compose Sheet** off.
+6. Below it, add **Confirm Message Sent in OldOS**.
+
+The first time, allow OldOS to send notifications, and choose **Always Allow** if Shortcuts asks about sending messages.
+
+To go back to Apple's message sheet, turn off **Send Inside OldOS** at the top of the Messages list.
 
 ## Receive texts in OldOS
 
-Set up two automations in Apple's Shortcuts app. Both run the same action. OldOS ignores duplicates, so it's fine when both catch a text.
+On iOS 27 one shortcut can hold several triggers, and OldOS ignores duplicates.
 
-1. **Anyone, any text with a space.** Trigger: Message. In the message field, type one space.
-2. **Your contacts, every text,** including one-word replies and emoji. Trigger: Message. Under Sender, pick your contacts, and leave the message field empty.
+1. In Shortcuts, tap Library > Automation > **+**, then Automation > **Message**.
+2. **Trigger 1:** Message contains, then type a single space with the space bar. This catches any text with a space, from anyone.
+3. **Trigger 2:** add another Message trigger, change Message to **Sender**, and pick your contacts. This catches everything from them, including "ok" and emoji.
+4. Turn **Confirm Before Run** off on both.
+5. Add the action **Add Message to OldOS** and fill it in:
+   - Message: Message
+   - Phone Number: Message, then tap it and choose **Sender**
+   - Contact: Message, then tap it and choose **Name**
 
-Together they miss only texts with no space from people who aren't in the second automation. To catch most of those, add more automations with a single common letter, such as `e` or `a`, in the message field.
+This misses only texts with no space from people who aren't in trigger 2. On iOS 26, make a separate automation for each trigger and choose Run Immediately.
 
-**On iOS 27:** Shortcuts > Library > Automation > **+** > Message. Keep Automation on and Confirm Before Run off.
+## Sign in to YouTube
 
-**On iOS 26:** Shortcuts > Automation > **+** > Message. Choose **Run Immediately**, and turn off Notify When Run.
+Google only lets an app sign you in with a client ID. It's free, and you make it once at [console.cloud.google.com](https://console.cloud.google.com).
 
-Then add the action **Add Message to OldOS** and fill in its fields:
+1. Create a project and call it `OldOS`.
+2. Search for **YouTube Data API v3** and click **Enable**.
+3. Open **Google Auth Platform** and get started. Enter a name and your email, and choose **External**.
+4. Under **Audience**, add your own Google address as a **test user**.
+5. Under **Clients**, create a client. Choose **iOS** and enter the bundle ID `com.hacketti.oldosplus`.
+6. Copy the client ID, which ends in `.apps.googleusercontent.com`, and get it onto your iPhone.
+7. In OldOS, open YouTube > **More** > **Sign In** > **Paste Client ID** > **Continue to Google**.
 
-| Field | iOS 27 | iOS 26 |
-| --- | --- | --- |
-| Message | Message | Shortcut Input |
-| Phone Number | Message, then tap it and choose Sender | Shortcut Input, then tap it and choose Phone Number |
-| Contact | Message, then tap it and choose Name | Shortcut Input, then tap it and choose Contact |
+Google shows a warning that it hasn't verified the app. That's expected, because the app is your own.
+
+While the project is in testing, Google ends the sign-in after 7 days. If **Publish app** is available under Audience, using it avoids that.
+
+OldOS asks only to view your account. Google doesn't share watch history with other apps.
+
+## If Settings shows "Connected" instead of your Wi-Fi name
+
+Open Settings > Wi-Fi in OldOS. A line under the network says what's missing.
+
+- **Location or Precise Location:** turn it on for OldOS Plus in the real Settings app.
+- **Not signed with Access Wi-Fi Information:** at [developer.apple.com](https://developer.apple.com/account/resources/identifiers/list), open OldOS's identifier, tick **Access Wi-Fi Information**, save, and install again.
 
 ## Known limits
 

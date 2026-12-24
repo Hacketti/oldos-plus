@@ -11,19 +11,22 @@ index aa9fe2b..d0ff2a0 100644
          oauth2.authParameters = [
              "access_type": "offline",
 diff --git a/OldOS/OldOS/AppStore.swift b/OldOS/OldOS/AppStore.swift
-index 9e21fd3..3c99d58 100644
+index 9e21fd3..ccd3ea7 100644
 --- a/OldOS/OldOS/AppStore.swift
 +++ b/OldOS/OldOS/AppStore.swift
-@@ -819,6 +819,9 @@ struct app_destination: View {
+@@ -819,9 +819,10 @@ struct app_destination: View {
                                          Spacer()
                                          tool_bar_rectangle_button_custom_radius(action: {
                                              guard let id = featured_selected_application?.id else {return}
+-                                            if let url = URL(string: "itms-apps://apple.com/app/id\(id)") {
+-                                                UIApplication.shared.open(url)
 +                                            if let chosen = featured_selected_application {
 +                                                OldOSInstalledApps.shared.addStoreApp(id: id, name: chosen.trackName, artwork: chosen.artworkUrl512)
-+                                            }
-                                             if let url = URL(string: "itms-apps://apple.com/app/id\(id)") {
-                                                 UIApplication.shared.open(url)
                                              }
++                                            OldOSStoreInstaller.shared.show(id)
+                                         }, button_type: .app_store, content: "\(featured_selected_application?.formattedPrice ?? "")  ", height_modifier: -5, radius: 3.5).textCase(.uppercase).padding(.trailing, 4)
+                                     }
+                                 }.frame(height:90)
 diff --git a/OldOS/OldOS/Calculator.swift b/OldOS/OldOS/Calculator.swift
 index 199cf1a..a7f3000 100644
 --- a/OldOS/OldOS/Calculator.swift
@@ -48,14 +51,16 @@ index 199cf1a..a7f3000 100644
                  let w: CGFloat = scientific ? 60 : 78, h: CGFloat = scientific ? 40 : 61
                  let columns: CGFloat = id == "0" ? 2 : 1
 diff --git a/OldOS/OldOS/Clock.swift b/OldOS/OldOS/Clock.swift
-index da2d949..2df76f6 100644
+index da2d949..258a281 100644
 --- a/OldOS/OldOS/Clock.swift
 +++ b/OldOS/OldOS/Clock.swift
-@@ -2239,7 +2239,11 @@ final class RetroClockNotificationRouter: NSObject, UNUserNotificationCenterDele
+@@ -2239,7 +2239,13 @@ final class RetroClockNotificationRouter: NSObject, UNUserNotificationCenterDele
                  RetroClockStore.shared.receive(notification.request)
                  completionHandler([]) // The classic alert owns foreground audio; avoid a second sound/banner.
              }
 -        } else { completionHandler([.banner, .sound]) }
++        } else if notification.request.identifier.hasPrefix(OldOSOutbox.identifier) {
++            completionHandler([.list]) // Delivered without a banner, which is enough for Shortcuts to see it.
 +        } else {
 +            let content = notification.request.content
 +            OldOSBannerCenter.shared.post(content.userInfo["oldosApp"] as? String ?? "Settings", title: content.title, message: content.body)
@@ -376,10 +381,10 @@ index 3e8bc0b..f708a94 100644
  	<string>To record your audio while filming a video in OldOS, please in enable microphone access.</string>
  	<key>NSPhotoLibraryAddUsageDescription</key>
 diff --git a/OldOS/OldOS/Messages.swift b/OldOS/OldOS/Messages.swift
-index 5009748..a9d40d3 100644
+index 5009748..83d395d 100644
 --- a/OldOS/OldOS/Messages.swift
 +++ b/OldOS/OldOS/Messages.swift
-@@ -8,64 +8,119 @@
+@@ -8,64 +8,128 @@
  //Messages, Calendar, Youtube, and Mail are all coming soon. I have my own private version of these which I am currently working on, but decided to include the public version here.
  
  import SwiftUI
@@ -388,6 +393,8 @@ index 5009748..a9d40d3 100644
 +import Contacts
 +import MessageUI
 +import EventKit
++import StoreKit
++import UserNotifications
 +import WebKit
 +import CoreLocation
 +import NetworkExtension
@@ -400,6 +407,7 @@ index 5009748..a9d40d3 100644
 -    @State private var alertTask: Task<Void, Never>?
 +    @EnvironmentObject private var keyboard: OldOSKeyboardController
 +    @ObservedObject private var store = OldOSMessageStore.shared
++    @ObservedObject private var outbox = OldOSOutbox.shared
 +    @State private var open_thread: String?
 +    @State private var composing = false
 +    @State private var editing = false
@@ -491,6 +499,12 @@ index 5009748..a9d40d3 100644
 +                        .font(.custom("Helvetica Neue Regular", fixedSize: 15)).foregroundColor(.gray)
 +                        .multilineTextAlignment(.center).padding(30)
 +                }
++                HStack {
++                    Text("Send Inside OldOS").font(.custom("Helvetica Neue Regular", fixedSize: 14)).foregroundColor(.gray)
++                    Spacer()
++                    tool_bar_rectangle_button(action: { outbox.sendsInside.toggle() }, button_type: outbox.sendsInside ? .blue : .blue_gray, content: outbox.sendsInside ? "On" : "Off")
++                }.padding(.horizontal, 12).frame(height: 44)
++                Rectangle().fill(Color(red: 224/255, green: 224/255, blue: 224/255)).frame(height: 1)
 +                ForEach(store.conversations) { conversation in
 +                    HStack(spacing: 0) {
 +                        if editing {
@@ -536,7 +550,7 @@ index 5009748..a9d40d3 100644
      var body :some View {
          ZStack {
              LinearGradient(gradient: Gradient(stops: [.init(color:Color(red: 180/255, green: 191/255, blue: 205/255), location: 0.0), .init(color:Color(red: 136/255, green: 155/255, blue: 179/255), location: 0.49), .init(color:Color(red: 128/255, green: 149/255, blue: 175/255), location: 0.49), .init(color:Color(red: 110/255, green: 133/255, blue: 162/255), location: 1.0)]), startPoint: .top, endPoint: .bottom).border_bottom(width: 1, edges: [.bottom], color: Color(red: 45/255, green: 48/255, blue: 51/255)).innerShadowBottom(color: Color(red: 230/255, green: 230/255, blue: 230/255), radius: 0.025)
-@@ -78,9 +133,11 @@ struct messages_title_bar : View {
+@@ -78,9 +142,11 @@ struct messages_title_bar : View {
                  }
                  Spacer()
              }
@@ -551,7 +565,7 @@ index 5009748..a9d40d3 100644
              }
              
          }
-@@ -93,3 +150,904 @@ struct Messages_Previews: PreviewProvider {
+@@ -93,3 +159,1122 @@ struct Messages_Previews: PreviewProvider {
          Messages()
      }
  }
@@ -574,6 +588,9 @@ index 5009748..a9d40d3 100644
 +    var body: String
 +    var date: Date
 +    var incoming = false
++    /// Nothing here means it was sent. Older saved messages don't have this value.
++    var delivery: Delivery?
++    enum Delivery: String, Codable { case sending, unconfirmed }
 +}
 +
 +struct OldOSConversation: Codable, Identifiable, Equatable {
@@ -625,6 +642,17 @@ index 5009748..a9d40d3 100644
 +        conversations.removeAll { OldOSInbox.key($0.address) == key }
 +    }
 +
++    mutating func setDelivery(_ delivery: OldOSSentMessage.Delivery?, for id: UUID) {
++        for index in conversations.indices {
++            if let place = conversations[index].messages.firstIndex(where: { $0.id == id }) { conversations[index].messages[place].delivery = delivery }
++        }
++    }
++
++    mutating func removeMessage(_ id: UUID) {
++        for index in conversations.indices { conversations[index].messages.removeAll { $0.id == id } }
++        conversations.removeAll { $0.messages.isEmpty }
++    }
++
 +    mutating func markRead(_ address: String) {
 +        let key = OldOSInbox.key(address)
 +        for index in conversations.indices where OldOSInbox.key(conversations[index].address) == key { conversations[index].unread = false }
@@ -643,6 +671,10 @@ index 5009748..a9d40d3 100644
 +
 +    private init() {
 +        if let data = UserDefaults.standard.data(forKey: key), let saved = try? JSONDecoder().decode(OldOSInbox.self, from: data) { inbox = saved }
++        // Anything still marked as sending when OldOS closed never got an answer.
++        for conversation in inbox.conversations {
++            for message in conversation.messages where message.delivery == .sending { inbox.setDelivery(.unconfirmed, for: message.id) }
++        }
 +    }
 +
 +    func conversation(_ address: String) -> OldOSConversation? { inbox.conversation(address) }
@@ -654,6 +686,23 @@ index 5009748..a9d40d3 100644
 +
 +    func remove(_ address: String) {
 +        inbox.remove(address)
++        save()
++    }
++
++    func recordSending(_ body: String, address: String, name: String) -> UUID {
++        let message = OldOSSentMessage(body: body, date: Date(), delivery: .sending)
++        inbox.add(message, address: address, name: name)
++        save()
++        return message.id
++    }
++
++    func setDelivery(_ delivery: OldOSSentMessage.Delivery?, for id: UUID) {
++        inbox.setDelivery(delivery, for: id)
++        save()
++    }
++
++    func removeMessage(_ id: UUID) {
++        inbox.removeMessage(id)
 +        save()
 +    }
 +
@@ -732,6 +781,87 @@ index 5009748..a9d40d3 100644
 +    }
 +}
 +
++/// Sends without leaving OldOS or showing Apple's sheet. iOS doesn't let an app send texts itself, but on iOS 27 Shortcuts can
++/// run when an app posts a notification. OldOS posts a silent one, and the automation's Send Message action does the sending.
++final class OldOSOutbox: ObservableObject {
++    static let shared = OldOSOutbox()
++    static let title = "OldOS Send"
++    static let identifier = "oldos.send."
++    @Published var sendsInside: Bool { didSet { UserDefaults.standard.set(sendsInside, forKey: "messages_send_inside") } }
++    private struct Item { let id: UUID; let address: String; let body: String }
++    private var queue: [Item] = []
++    private var waiting: Item?
++    private var lastUnanswered: UUID?
++    private var timer: DispatchWorkItem?
++
++    private init() { sendsInside = UserDefaults.standard.object(forKey: "messages_send_inside") as? Bool ?? true }
++
++    func send(_ body: String, address: String, name: String) {
++        let id = OldOSMessageStore.shared.recordSending(body, address: address, name: name)
++        queue.append(Item(id: id, address: OldOSOutbox.dialable(address), body: body))
++        next()
++    }
++
++    static func dialable(_ address: String) -> String {
++        address.contains("@") ? address : address.filter { $0.isNumber || $0 == "+" }
++    }
++
++    private func next() {
++        guard waiting == nil, !queue.isEmpty else { return }
++        let item = queue.removeFirst()
++        waiting = item
++        UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound, .badge]) { granted, _ in
++            DispatchQueue.main.async { granted ? self.post(item) : self.finish(item.id, delivery: .unconfirmed) }
++        }
++    }
++
++    private func post(_ item: Item) {
++        let content = UNMutableNotificationContent()
++        content.title = OldOSOutbox.title
++        content.subtitle = item.address
++        content.body = item.body
++        content.interruptionLevel = .passive
++        content.threadIdentifier = OldOSOutbox.identifier
++        UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: OldOSOutbox.identifier + item.id.uuidString, content: content, trigger: nil))
++        let work = DispatchWorkItem { [weak self] in self?.finish(item.id, delivery: .unconfirmed) }
++        timer = work
++        DispatchQueue.main.asyncAfter(deadline: .now() + 20, execute: work)
++    }
++
++    /// The automation's last step calls this once Send Message is done.
++    func confirm() {
++        if let item = waiting {
++            finish(item.id, delivery: nil)
++        } else if let late = lastUnanswered {
++            lastUnanswered = nil
++            OldOSMessageStore.shared.setDelivery(nil, for: late)
++        }
++    }
++
++    private func finish(_ id: UUID, delivery: OldOSSentMessage.Delivery?) {
++        guard waiting?.id == id else { return }
++        timer?.cancel()
++        waiting = nil
++        lastUnanswered = delivery == nil ? nil : id
++        OldOSMessageStore.shared.setDelivery(delivery, for: id)
++        UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: [OldOSOutbox.identifier + id.uuidString])
++        next()
++    }
++}
++
++/// Shows up in Shortcuts as "Confirm Message Sent in OldOS".
++struct OldOSConfirmSent: AppIntent {
++    static var title: LocalizedStringResource = "Confirm Message Sent in OldOS"
++    static var description = IntentDescription("Tells OldOS that the message it asked for has been sent.")
++    static var openAppWhenRun: Bool = false
++    static var authenticationPolicy: IntentAuthenticationPolicy = .alwaysAllowed
++
++    func perform() async throws -> some IntentResult {
++        await MainActor.run { OldOSOutbox.shared.confirm() }
++        return .result()
++    }
++}
++
 +final class OldOSMessageComposer: NSObject, MFMessageComposeViewControllerDelegate {
 +    static let shared = OldOSMessageComposer()
 +    enum Outcome { case sent, cancelled, failed, unavailable }
@@ -776,6 +906,7 @@ index 5009748..a9d40d3 100644
 +    let address: String
 +    @Binding var problem: String?
 +    @State private var draft = ""
++    @State private var unanswered: OldOSSentMessage?
 +    private var messages: [OldOSSentMessage] { store.conversation(address)?.messages ?? [] }
 +
 +    var body: some View {
@@ -789,6 +920,13 @@ index 5009748..a9d40d3 100644
 +                                    .font(.custom("Helvetica Neue Medium", fixedSize: 11))
 +                                    .foregroundColor(Color(red: 110/255, green: 118/255, blue: 132/255))
 +                                OldOSMessageBubble(text: message.body, incoming: message.incoming)
++                                if message.delivery == .sending {
++                                    Text("Sending...").font(.custom("Helvetica Neue Medium", fixedSize: 11)).foregroundColor(.gray).frame(maxWidth: .infinity, alignment: .trailing)
++                                } else if message.delivery == .unconfirmed {
++                                    Button(action: { keyboard.hide(); unanswered = message }) {
++                                        Text("Not confirmed. Tap here.").font(.custom("Helvetica Neue Bold", fixedSize: 12)).foregroundColor(Color(red: 180/255, green: 30/255, blue: 30/255)).frame(maxWidth: .infinity, alignment: .trailing)
++                                    }
++                                }
 +                            }.id(message.id)
 +                        }
 +                        Button(action: { OldOSMessageComposer.shared.openRealMessages(address) }) {
@@ -810,19 +948,41 @@ index 5009748..a9d40d3 100644
 +                }
 +            }.background(Color(red: 219/255, green: 226/255, blue: 237/255))
 +            OldOSMessageInputBar(draft: $draft, enabled: true, send: send)
-+        }.padding(.bottom, keyboard.currentHeight)
++        }.padding(.bottom, keyboard.currentHeight).overlay {
++            if let message = unanswered {
++                ZStack {
++                    Color.black.opacity(0.55)
++                    skeumorphic_alert(title: "Did It Send?", subtitle: "Shortcuts didn't answer OldOS. Check that your sending automation is on, and look in Messages before you send this again.",
++                                      dismiss_action: { unanswered = nil },
++                                      secondary_title: "Send Again",
++                                      secondary_action: {
++                                          unanswered = nil
++                                          sendWithSheet(message.body, replacing: message.id)
++                                      })
++                }
++            }
++        }
 +    }
 +
 +    private func send() {
 +        let body = draft.trimmingCharacters(in: .whitespacesAndNewlines)
 +        guard !body.isEmpty else { return }
++        if OldOSOutbox.shared.sendsInside {
++            OldOSOutbox.shared.send(body, address: address, name: store.conversation(address)?.name ?? address)
++            draft = ""
++        } else {
++            sendWithSheet(body, replacing: nil)
++        }
++    }
++
++    private func sendWithSheet(_ body: String, replacing old: UUID?) {
 +        let name = store.conversation(address)?.name ?? address
 +        keyboard.hide()
 +        OldOSMessageComposer.shared.send(body, to: address) { outcome in
 +            switch outcome {
 +            case .sent:
 +                store.record(body, address: address, name: name)
-+                draft = ""
++                if let old { store.removeMessage(old) } else { draft = "" }
 +            case .cancelled: break
 +            case .failed: problem = "Your message could not be sent."
 +            case .unavailable: problem = "This iPhone isn't set up to send messages."
@@ -957,6 +1117,12 @@ index 5009748..a9d40d3 100644
 +        let body = draft.trimmingCharacters(in: .whitespacesAndNewlines)
 +        guard let destination, !body.isEmpty else { return }
 +        keyboard.hide()
++        if OldOSOutbox.shared.sendsInside {
++            OldOSOutbox.shared.send(body, address: destination.address, name: destination.name)
++            close()
++            sent(destination.address)
++            return
++        }
 +        OldOSMessageComposer.shared.send(body, to: destination.address) { outcome in
 +            switch outcome {
 +            case .sent:
@@ -1384,6 +1550,49 @@ index 5009748..a9d40d3 100644
 +    }
 +}
 +
++/// Installs real App Store apps without leaving OldOS, using Apple's own install banner.
++final class OldOSStoreInstaller: NSObject, SKOverlayDelegate, SKStoreProductViewControllerDelegate {
++    static let shared = OldOSStoreInstaller()
++    private var overlay: SKOverlay?
++    private var appID = 0
++
++    func show(_ id: Int) {
++        appID = id
++        let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
++        guard let scene = scenes.first(where: { $0.activationState == .foregroundActive }) ?? scenes.first else { return }
++        let configuration = SKOverlay.AppConfiguration(appIdentifier: String(id), position: .bottom)
++        configuration.userDismissible = true
++        let banner = SKOverlay(configuration: configuration)
++        banner.delegate = self
++        overlay = banner
++        banner.present(in: scene)
++    }
++
++    func storeOverlayDidFailToLoad(_ overlay: SKOverlay, error: Error) {
++        DispatchQueue.main.async { self.showPage() }
++    }
++
++    /// The full product page, still inside OldOS, for when the banner can't load.
++    private func showPage() {
++        let page = SKStoreProductViewController()
++        page.delegate = self
++        let id = appID
++        page.loadProduct(withParameters: [SKStoreProductParameterITunesItemIdentifier: NSNumber(value: id)]) { loaded, _ in
++            DispatchQueue.main.async {
++                if loaded, let presenter = oldOSTopViewController() {
++                    presenter.present(page, animated: true)
++                } else if let url = URL(string: "itms-apps://apple.com/app/id\(id)") {
++                    UIApplication.shared.open(url)
++                }
++            }
++        }
++    }
++
++    func productViewControllerDidFinish(_ viewController: SKStoreProductViewController) {
++        viewController.dismiss(animated: true)
++    }
++}
++
 +//MARK: Location and Wi-Fi name
 +
 +final class OldOSLocation: NSObject, CLLocationManagerDelegate {
@@ -1433,12 +1642,35 @@ index 5009748..a9d40d3 100644
 +    private let manager = CLLocationManager()
 +    private var name: String?
 +    private var lastLookup = Date.distantPast
++    private let firstLookup = Date()
 +    private var asked = false
 +
 +    var currentName: String? {
 +        refresh()
-+        return name
++        return name ?? (OldOSStatusState.shared.wifiConnected ? "Connected" : nil)
 +    }
++
++    /// Why the name is missing, or nil when there's nothing to explain.
++    var explanation: String? {
++        guard name == nil, OldOSStatusState.shared.wifiConnected else { return nil }
++        switch manager.authorizationStatus {
++        case .authorizedWhenInUse, .authorizedAlways: break
++        case .notDetermined: return nil
++        default: return "To see the network's name, turn on Location for OldOS in the real Settings app."
++        }
++        if manager.accuracyAuthorization == .reducedAccuracy {
++            return "To see the network's name, turn on Precise Location for OldOS in the real Settings app."
++        }
++        if !OldOSWiFi.isSignedForNames {
++            return "This copy of OldOS wasn't signed with Access Wi-Fi Information, so iOS hides the network's name."
++        }
++        return Date().timeIntervalSince(firstLookup) > 6 ? "iOS isn't sharing the network's name with OldOS." : nil
++    }
++
++    private static let isSignedForNames: Bool = {
++        guard let file = Bundle.main.url(forResource: "embedded", withExtension: "mobileprovision"), let profile = try? Data(contentsOf: file) else { return true }
++        return profile.range(of: Data("com.apple.developer.networking.wifi-info".utf8)) != nil
++    }()
 +
 +    private func refresh() {
 +        switch manager.authorizationStatus {
@@ -1534,10 +1766,27 @@ index f86cd64..afbdbef 100644
                          ZStack {
                              RoundedRectangle(cornerRadius: 12).fill(Color.clear).overlay(RoundedRectangle(cornerRadius: 12).stroke(LinearGradient(gradient: Gradient(colors:[Color.init(red: 83/255, green: 83/255, blue: 83/255),Color.init(red: 143/255, green: 143/255, blue: 143/255)]), startPoint: .top, endPoint: .bottom), lineWidth: 0.5)).ps_innerShadow(.roundedRectangle(12, background_gradient), radius:5/3, offset: CGPoint(0, 1/3), intensity: 1)
 diff --git a/OldOS/OldOS/Settings.swift b/OldOS/OldOS/Settings.swift
-index 243be11..d20c99e 100644
+index 243be11..9f88d0b 100644
 --- a/OldOS/OldOS/Settings.swift
 +++ b/OldOS/OldOS/Settings.swift
-@@ -233,11 +233,12 @@ struct wifi_view: View {
+@@ -210,6 +210,7 @@ struct wifi_view: View {
+     @Binding var forward_or_backward: Bool
+     var wifi_top_section = [list_row(title: "Wi-Fi", image: nil, content: AnyView(wifi_top_content()), destination: nil)]
+     var ask_to_join = [list_row(title: "Ask to Join Networks", image: nil, content: AnyView(join_content()), destination: nil)]
++    @State var wifi_note: String?
+     @State var wifi_networks = [list_row(title: "Other...", image: "", content: AnyView(wifi_other_content()), destination:nil)]
+     let timer = Timer.publish(every: 1, on: .main, in: .common).autoconnect()
+     var body: some View {
+@@ -227,17 +228,22 @@ struct wifi_view: View {
+                         }
+                         Spacer().frame(height:4)
+                         list_section_blue(current_nav_view: $current_nav_view, forward_or_backward: $forward_or_backward, content: wifi_networks)
++                        if let wifi_note {
++                            Text(wifi_note).multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true).foregroundColor(Color(red: 76/255, green: 86/255, blue: 108/255)).font(.custom("Helvetica Neue Regular", fixedSize: 14)).padding(.horizontal, 24).padding(.top, 8)
++                        }
+                         Spacer().frame(height:20)
+                         list_section_oversize(current_nav_view: $current_nav_view, forward_or_backward: $forward_or_backward, content: ask_to_join)
+                         Text("Known networks will be joined\n automatically. If no known networks are available, you will we asked before joining \na new network.").multilineTextAlignment(.center).lineLimit(nil).fixedSize(horizontal: false, vertical: true).foregroundColor(Color(red: 76/255, green: 86/255, blue: 108/255)).font(.custom("Helvetica Neue Regular", fixedSize: 15)).shadow(color: Color.white.opacity(0.9), radius: 0, x: 0.0, y: 0.9).padding([.leading, .trailing], 24).frame(maxHeight: .infinity)
                      }
                  }
              }.onAppear() {
@@ -1546,12 +1795,13 @@ index 243be11..d20c99e 100644
                      wifi_networks.insert(list_row(title: getWiFiSsid() ?? "", image: "TWPickerTableCellChecked", content: AnyView(connected_content()), destination:nil, selected: true), at: 0)
                  }
              }  .onReceive(timer) { _ in
++                wifi_note = OldOSWiFi.shared.explanation
                  if getWiFiSsid() != nil {
 +                    if wifi_networks.count == 2, wifi_networks[0].title != getWiFiSsid() { wifi_networks.remove(at: 0) }
                      if wifi_networks.count == 1 {
                          wifi_networks.insert(list_row(title: getWiFiSsid() ?? "", image: "TWPickerTableCellChecked", content: AnyView(connected_content()), destination:nil, selected: true), at: 0)
                      }
-@@ -2395,20 +2396,9 @@ extension View {
+@@ -2395,20 +2401,9 @@ extension View {
  }
  
  func getWiFiSsid() -> String? {
@@ -1677,3 +1927,558 @@ index 6662078..b80e04f 100644
          guard !query.isEmpty,
                let encoded = query.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed),
                let url = URL(string: "https://geocoding-api.open-meteo.com/v1/search?name=\(encoded)&count=1&language=en&format=json")
+diff --git a/OldOS/OldOS/Youtube.swift b/OldOS/OldOS/Youtube.swift
+index eca63cd..e1a2393 100644
+--- a/OldOS/OldOS/Youtube.swift
++++ b/OldOS/OldOS/Youtube.swift
+@@ -10,6 +10,10 @@ import Alamofire
+ import SDWebImageSwiftUI
+ import Combine
+ import Network
++import UIKit
++import Security
++import CryptoKit
++import AuthenticationServices
+ 
+ 
+ 
+@@ -1134,7 +1138,7 @@ struct YoutubeTabView : View {
+                     case "Favorites":
+                         YoutubeFavoriteView(favorite_observer: favorite_observer, fv_current_nav_view: $fv_current_nav_view, fv_current_video: $fv_current_video, is_editing_favorites: $is_editing_favorites, current_nav_view: $current_nav_view, forward_or_backward: $forward_or_backward, show_video_player: $show_video_player, instant_video_change: $instant_video_change, selected_video_player: $selected_video_player).frame(height: geometry.size.height - 57).tag("Favorites").transition(.asymmetric(insertion: .move(edge:forward_or_backward == false ? .trailing : .leading), removal: .move(edge:forward_or_backward == false ? .leading : .trailing)))
+                     case "More":
+-                        youtube_more().frame(height: geometry.size.height - 57).tag("More").transition(.asymmetric(insertion: .move(edge:forward_or_backward == false ? .trailing : .leading), removal: .move(edge:forward_or_backward == false ? .leading : .trailing)))
++                        OldOSYouTubeMore(show_video_player: $show_video_player, instant_video_change: $instant_video_change, selected_video_player: $selected_video_player).frame(width: geometry.size.width, height: geometry.size.height - 57).tag("More").transition(.asymmetric(insertion: .move(edge:forward_or_backward == false ? .trailing : .leading), removal: .move(edge:forward_or_backward == false ? .leading : .trailing)))
+                     default:
+                         YoutubeFeaturedView(youtube_observer: youtube_observer, favorite_observer: favorite_observer, current_nav_view: $current_nav_view, forward_or_backward: $forward_or_backward, featured_current_nav_view: $featured_current_nav_view, featured_current_video: $featured_current_video, show_video_player: $show_video_player, instant_video_change: $instant_video_change, selected_video_player: $selected_video_player).frame(height: geometry.size.height - 57).tag("Featured").transition(.asymmetric(insertion: .move(edge:forward_or_backward == false ? .trailing : .leading), removal: .move(edge:forward_or_backward == false ? .leading : .trailing)))
+                     }
+@@ -2536,7 +2540,7 @@ struct youtube_title_bar : View {
+                     VStack {
+                         Spacer()
+                         HStack {
+-                            tool_bar_rectangle_button(action: {}, button_type: .blue_gray, content: " Sign In ").padding(.leading, 5)
++                            OldOSYouTubeFavoritesButton(selectedTab: $selectedTab).padding(.leading, 5)
+                             Spacer()
+                             tool_bar_rectangle_button(action: {editing_favorites_action?()}, button_type: is_editing_favorites == false ? .blue_gray : .blue, content: is_editing_favorites == false ? " Edit " : "Done").padding(.trailing, 5)
+                         }
+@@ -2548,7 +2552,7 @@ struct youtube_title_bar : View {
+                     VStack {
+                         Spacer()
+                         HStack {
+-                            tool_bar_rectangle_button(action: {}, button_type: .blue_gray, content: " Sign In ").padding(.leading, 5)
++                            OldOSYouTubeAccountButton().padding(.leading, 5)
+                             Spacer()
+                         }
+                         Spacer()
+@@ -3468,7 +3472,512 @@ struct BlankButtonStyle: ButtonStyle {
+     }
+ }
+ 
++//MARK: - OldOS+ : YouTube account
++//Added on top of The OldOS Project. Signs in on Google's own page, with a client ID that belongs to whoever uses the app,
++//and asks only for permission to view the account.
+ 
++struct OldOSYouTubeEntry: Identifiable, Equatable {
++    enum Kind: Equatable { case video, playlist, channel }
++    var id: String
++    var kind: Kind
++    var title: String
++    var detail: String
++    var picture: URL?
++}
++
++struct OldOSYouTubeScreen: Equatable {
++    enum Source: Equatable { case subscriptions, playlists, playlist(String), uploads(String?), liked }
++    var title: String
++    var source: Source
++}
++
++struct OldOSYouTubeList: Decodable {
++    struct Item: Decodable {
++        let id: String
++        let snippet: Snippet?
++        let contentDetails: Details?
++    }
++    struct Snippet: Decodable {
++        let title: String?
++        let channelTitle: String?
++        let videoOwnerChannelTitle: String?
++        let resourceId: Resource?
++        let thumbnails: [String: Picture]?
++        var picture: URL? {
++            guard let thumbnails else { return nil }
++            for size in ["medium", "high", "default"] { if let text = thumbnails[size]?.url, let url = URL(string: text) { return url } }
++            return nil
++        }
++    }
++    struct Resource: Decodable { let channelId: String?; let videoId: String? }
++    struct Picture: Decodable { let url: String? }
++    struct Details: Decodable {
++        let videoId: String?
++        let duration: String?
++        let itemCount: Int?
++        let relatedPlaylists: Related?
++    }
++    struct Related: Decodable { let uploads: String?; let likes: String? }
++    let items: [Item]?
++    let nextPageToken: String?
++
++    /// Turns YouTube's PT1H2M3S into 1:02:03.
++    static func clock(_ text: String?) -> String {
++        guard let text, text.hasPrefix("P") else { return "" }
++        var days = 0, hours = 0, minutes = 0, seconds = 0
++        var number = ""
++        for character in text {
++            if character.isNumber { number.append(character); continue }
++            let value = Int(number) ?? 0
++            number = ""
++            switch character {
++            case "D": days = value
++            case "H": hours = value
++            case "M": minutes = value
++            case "S": seconds = value
++            default: break
++            }
++        }
++        hours += days * 24
++        return hours > 0 ? String(format: "%d:%02d:%02d", hours, minutes, seconds) : String(format: "%d:%02d", minutes, seconds)
++    }
++}
+ 
++enum OldOSGoogle {
++    static let suffix = ".apps.googleusercontent.com"
++    static func isClientID(_ text: String) -> Bool { text.hasSuffix(suffix) && text.count > suffix.count + 5 && !text.contains(" ") }
++    /// Google answers an iOS client at its own ID written backwards.
++    static func scheme(_ clientID: String) -> String { "com.googleusercontent.apps." + clientID.dropLast(suffix.count) }
++    static func form(_ values: [String: String]) -> Data {
++        var allowed = CharacterSet.alphanumerics
++        allowed.insert(charactersIn: "-._~")
++        let pairs = values.sorted { $0.key < $1.key }.map { key, value in key + "=" + (value.addingPercentEncoding(withAllowedCharacters: allowed) ?? "") }
++        return Data(pairs.joined(separator: "&").utf8)
++    }
++    static func urlSafe(_ data: Data) -> String {
++        data.base64EncodedString().replacingOccurrences(of: "+", with: "-").replacingOccurrences(of: "/", with: "_").replacingOccurrences(of: "=", with: "")
++    }
++}
+ 
++private enum OldOSTokenStore {
++    private static let query: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: "OldOS.YouTube", kSecAttrAccount as String: "refresh"]
++    static func save(_ token: String?) {
++        SecItemDelete(query as CFDictionary)
++        guard let data = token?.data(using: .utf8) else { return }
++        var item = query
++        item[kSecValueData as String] = data
++        item[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
++        SecItemAdd(item as CFDictionary, nil)
++    }
++    static func load() -> String? {
++        var request = query
++        request[kSecReturnData as String] = true
++        var found: CFTypeRef?
++        guard SecItemCopyMatching(request as CFDictionary, &found) == errSecSuccess, let data = found as? Data else { return nil }
++        return String(data: data, encoding: .utf8)
++    }
++}
+ 
++final class OldOSYouTubeAccount: NSObject, ObservableObject, ASWebAuthenticationPresentationContextProviding {
++    static let shared = OldOSYouTubeAccount()
++    @Published private(set) var signedIn = false
++    @Published private(set) var path: [OldOSYouTubeScreen] = []
++    @Published private(set) var entries: [OldOSYouTubeEntry] = []
++    @Published private(set) var loading = false
++    @Published var message: String?
++    @Published var settingUp = false
++    @Published private(set) var clientID = ""
++    private var accessToken: String?
++    private var expiry = Date.distantPast
++    private var session: ASWebAuthenticationSession?
++    private var loader: Task<Void, Never>?
++    private struct Token: Decodable { let access_token: String; let expires_in: Double; let refresh_token: String? }
++    private struct Failure: Decodable {
++        struct Detail: Decodable { let message: String?; let errors: [Reason]? }
++        struct Reason: Decodable { let reason: String? }
++        let error: Detail
++    }
++
++    private override init() {
++        super.init()
++        clientID = UserDefaults.standard.string(forKey: "google_client_id") ?? ""
++        signedIn = OldOSTokenStore.load() != nil && OldOSGoogle.isClientID(clientID)
++    }
++
++    //MARK: Signing in
++
++    func signInTapped() {
++        if OldOSGoogle.isClientID(clientID) { startSignIn() } else { settingUp = true }
++    }
++
++    func pasteClientID() {
++        let text = (UIPasteboard.general.string ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
++        guard OldOSGoogle.isClientID(text) else {
++            message = "That isn't a Google client ID. It ends in " + OldOSGoogle.suffix
++            return
++        }
++        clientID = text
++        UserDefaults.standard.set(text, forKey: "google_client_id")
++    }
++
++    func startSignIn() {
++        var random = [UInt8](repeating: 0, count: 48)
++        guard SecRandomCopyBytes(kSecRandomDefault, random.count, &random) == errSecSuccess else { return }
++        let verifier = OldOSGoogle.urlSafe(Data(random))
++        let challenge = OldOSGoogle.urlSafe(Data(SHA256.hash(data: Data(verifier.utf8))))
++        let state = UUID().uuidString
++        let scheme = OldOSGoogle.scheme(clientID)
++        let redirect = scheme + ":/oauth2redirect"
++        var address = URLComponents(string: "https://accounts.google.com/o/oauth2/v2/auth")!
++        address.queryItems = [
++            URLQueryItem(name: "client_id", value: clientID),
++            URLQueryItem(name: "redirect_uri", value: redirect),
++            URLQueryItem(name: "response_type", value: "code"),
++            URLQueryItem(name: "scope", value: "https://www.googleapis.com/auth/youtube.readonly"),
++            URLQueryItem(name: "code_challenge", value: challenge),
++            URLQueryItem(name: "code_challenge_method", value: "S256"),
++            URLQueryItem(name: "state", value: state)
++        ]
++        guard let url = address.url else { return }
++        let session = ASWebAuthenticationSession(url: url, callbackURLScheme: scheme) { [weak self] answer, _ in
++            guard let self else { return }
++            self.session = nil
++            guard let answer, let items = URLComponents(url: answer, resolvingAgainstBaseURL: false)?.queryItems else { return }
++            guard items.first(where: { $0.name == "state" })?.value == state, let code = items.first(where: { $0.name == "code" })?.value else {
++                self.message = "Google didn't finish the sign-in. Try again."
++                return
++            }
++            self.exchange(["client_id": self.clientID, "code": code, "code_verifier": verifier, "grant_type": "authorization_code", "redirect_uri": redirect])
++        }
++        session.presentationContextProvider = self
++        self.session = session
++        settingUp = false
++        session.start()
++    }
++
++    func presentationAnchor(for session: ASWebAuthenticationSession) -> ASPresentationAnchor {
++        let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
++        return scenes.flatMap { $0.windows }.first { $0.isKeyWindow } ?? ASPresentationAnchor()
++    }
++
++    private func exchange(_ values: [String: String]) {
++        Task {
++            do {
++                let token = try await self.requestToken(values)
++                await MainActor.run {
++                    if let refresh = token.refresh_token { OldOSTokenStore.save(refresh) }
++                    self.accessToken = token.access_token
++                    self.expiry = Date().addingTimeInterval(token.expires_in - 60)
++                    self.signedIn = true
++                }
++            } catch {
++                await MainActor.run { self.message = error.localizedDescription }
++            }
++        }
++    }
++
++    func signOut() {
++        let token = OldOSTokenStore.load()
++        forget()
++        guard let token else { return }
++        var request = URLRequest(url: URL(string: "https://oauth2.googleapis.com/revoke")!)
++        request.httpMethod = "POST"
++        request.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
++        request.httpBody = OldOSGoogle.form(["token": token])
++        URLSession.shared.dataTask(with: request).resume()
++    }
++
++    private func forget() {
++        OldOSTokenStore.save(nil)
++        loader?.cancel()
++        accessToken = nil
++        expiry = .distantPast
++        signedIn = false
++        path = []
++        entries = []
++        loading = false
++    }
++
++    private func requestToken(_ values: [String: String]) async throws -> Token {
++        var request = URLRequest(url: URL(string: "https://oauth2.googleapis.com/token")!)
++        request.httpMethod = "POST"
++        request.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
++        request.httpBody = OldOSGoogle.form(values)
++        let (data, response) = try await URLSession.shared.data(for: request)
++        let status = (response as? HTTPURLResponse)?.statusCode ?? 0
++        if status == 400 || status == 401 {
++            throw OldOSYouTubeError(values["grant_type"] == "refresh_token" ? "Your YouTube sign-in has ended. Sign in again." : "Google didn't accept the sign-in. Check that your client ID is for an iOS app.")
++        }
++        guard status == 200 else { throw URLError(.badServerResponse) }
++        return try JSONDecoder().decode(Token.self, from: data)
++    }
++
++    private func currentToken() async throws -> String {
++        if let accessToken, Date() < expiry { return accessToken }
++        guard let refresh = OldOSTokenStore.load() else { throw OldOSYouTubeError("Sign in to YouTube first.") }
++        do {
++            let token = try await requestToken(["client_id": clientID, "refresh_token": refresh, "grant_type": "refresh_token"])
++            await MainActor.run {
++                self.accessToken = token.access_token
++                self.expiry = Date().addingTimeInterval(token.expires_in - 60)
++            }
++            return token.access_token
++        } catch let error as OldOSYouTubeError {
++            await MainActor.run { self.forget() }
++            throw error
++        }
++    }
++
++    //MARK: Moving around
++
++    func open(_ screen: OldOSYouTubeScreen) {
++        path.append(screen)
++        load(screen)
++    }
++
++    func back() {
++        guard !path.isEmpty else { return }
++        path.removeLast()
++        if let screen = path.last { load(screen) } else { loader?.cancel(); entries = []; loading = false }
++    }
++
++    func choose(_ name: String) {
++        let screens: [String: OldOSYouTubeScreen] = [
++            "Subscriptions": OldOSYouTubeScreen(title: "Subscriptions", source: .subscriptions),
++            "Playlists": OldOSYouTubeScreen(title: "Playlists", source: .playlists),
++            "Liked Videos": OldOSYouTubeScreen(title: "Liked Videos", source: .liked),
++            "My Videos": OldOSYouTubeScreen(title: "My Videos", source: .uploads(nil))
++        ]
++        if let screen = screens[name] {
++            if signedIn { open(screen) } else { signInTapped() }
++        } else if name == "History" {
++            message = "Google doesn't let other apps read your watch history."
++        } else {
++            message = "OldOS doesn't have this list yet."
++        }
++    }
++
++    private func load(_ screen: OldOSYouTubeScreen) {
++        loader?.cancel()
++        entries = []
++        loading = true
++        loader = Task {
++            do {
++                let found = try await self.fetch(screen.source)
++                if Task.isCancelled { return }
++                await MainActor.run { self.entries = found; self.loading = false }
++            } catch {
++                if Task.isCancelled { return }
++                await MainActor.run { self.loading = false; self.message = error.localizedDescription }
++            }
++        }
++    }
++
++    //MARK: YouTube Data API
++
++    private func fetch(_ source: OldOSYouTubeScreen.Source) async throws -> [OldOSYouTubeEntry] {
++        switch source {
++        case .subscriptions:
++            let items = try await pages("subscriptions", ["part": "snippet", "mine": "true", "order": "alphabetical"], limit: 6)
++            return items.compactMap { item in
++                guard let channel = item.snippet?.resourceId?.channelId else { return nil }
++                return OldOSYouTubeEntry(id: channel, kind: .channel, title: item.snippet?.title ?? "", detail: "", picture: item.snippet?.picture)
++            }
++        case .playlists:
++            let items = try await pages("playlists", ["part": "snippet,contentDetails", "mine": "true"], limit: 3)
++            return items.map { item in
++                let count = item.contentDetails?.itemCount ?? 0
++                return OldOSYouTubeEntry(id: item.id, kind: .playlist, title: item.snippet?.title ?? "", detail: "\(count) video\(count == 1 ? "" : "s")", picture: item.snippet?.picture)
++            }
++        case .playlist(let id):
++            return try await videos(in: id)
++        case .uploads(let channel):
++            var query = ["part": "contentDetails"]
++            if let channel { query["id"] = channel } else { query["mine"] = "true" }
++            guard let uploads = try await pages("channels", query, limit: 1).first?.contentDetails?.relatedPlaylists?.uploads else { return [] }
++            return try await videos(in: uploads)
++        case .liked:
++            let channel = try await pages("channels", ["part": "contentDetails", "mine": "true"], limit: 1).first
++            return try await videos(in: channel?.contentDetails?.relatedPlaylists?.likes ?? "LL")
++        }
++    }
++
++    private func videos(in playlist: String) async throws -> [OldOSYouTubeEntry] {
++        let items = try await pages("playlistItems", ["part": "snippet,contentDetails", "playlistId": playlist], limit: 2)
++        let ids = items.compactMap { $0.contentDetails?.videoId ?? $0.snippet?.resourceId?.videoId }
++        var lengths: [String: String] = [:]
++        for start in stride(from: 0, to: ids.count, by: 50) {
++            let some = ids[start..<min(start + 50, ids.count)].joined(separator: ",")
++            for video in try await pages("videos", ["part": "contentDetails", "id": some], limit: 1) { lengths[video.id] = OldOSYouTubeList.clock(video.contentDetails?.duration) }
++        }
++        var seen = Set<String>()
++        return items.compactMap { item in
++            // Deleted and private videos have no length.
++            guard let id = item.contentDetails?.videoId ?? item.snippet?.resourceId?.videoId, let length = lengths[id], seen.insert(id).inserted else { return nil }
++            let owner = item.snippet?.videoOwnerChannelTitle ?? item.snippet?.channelTitle ?? ""
++            return OldOSYouTubeEntry(id: id, kind: .video, title: item.snippet?.title ?? "", detail: [length, owner].filter { !$0.isEmpty }.joined(separator: "  "), picture: item.snippet?.picture)
++        }
++    }
++
++    private func pages(_ name: String, _ query: [String: String], limit: Int) async throws -> [OldOSYouTubeList.Item] {
++        var result: [OldOSYouTubeList.Item] = []
++        var next: String?
++        for _ in 0..<limit {
++            var address = URLComponents(string: "https://www.googleapis.com/youtube/v3/" + name)!
++            var values = query
++            values["maxResults"] = "50"
++            values["pageToken"] = next
++            address.queryItems = values.map { URLQueryItem(name: $0.key, value: $0.value) }
++            var request = URLRequest(url: address.url!)
++            let token = try await currentToken()
++            request.setValue("Bearer " + token, forHTTPHeaderField: "Authorization")
++            let (data, response) = try await URLSession.shared.data(for: request)
++            if (response as? HTTPURLResponse)?.statusCode != 200 {
++                let failure = try? JSONDecoder().decode(Failure.self, from: data)
++                if failure?.error.errors?.contains(where: { $0.reason == "accessNotConfigured" }) == true {
++                    throw OldOSYouTubeError("Turn on YouTube Data API v3 for your Google project, wait a few minutes, and try again.")
++                }
++                throw OldOSYouTubeError(failure?.error.message ?? "YouTube didn't answer. Try again.")
++            }
++            let page = try JSONDecoder().decode(OldOSYouTubeList.self, from: data)
++            result += page.items ?? []
++            next = page.nextPageToken
++            if next == nil { break }
++        }
++        return result
++    }
++}
++
++/// The left button on the More tab: sign in, sign out, or go back.
++struct OldOSYouTubeAccountButton: View {
++    @ObservedObject var account = OldOSYouTubeAccount.shared
++    var body: some View {
++        if !account.path.isEmpty || account.settingUp {
++            tool_bar_rectangle_button(action: { if account.settingUp { account.settingUp = false } else { account.back() } }, button_type: .blue_gray, content: "  Back  ")
++        } else if account.signedIn {
++            tool_bar_rectangle_button(action: { account.signOut() }, button_type: .blue_gray, content: "Sign Out")
++        } else {
++            tool_bar_rectangle_button(action: { account.signInTapped() }, button_type: .blue_gray, content: " Sign In ")
++        }
++    }
++}
++
++struct OldOSYouTubeMore: View {
++    @ObservedObject var account = OldOSYouTubeAccount.shared
++    @Binding var show_video_player: Bool
++    @Binding var instant_video_change: Bool
++    @Binding var selected_video_player: AVPlayer
++    private let menu: [(name: String, image: String)] = [
++        ("Subscriptions", "YTBarSubscriptions"), ("Playlists", "YTBarPlaylists"), ("Liked Videos", "YTBarFavorites"),
++        ("My Videos", "YTBarMyVideos"), ("History", "YTBarHistory"), ("Most Recent", "YTBarMostRecent"), ("Top Rated", "YTBarFavorites")
++    ]
++    private let line = Color(red: 224/255, green: 224/255, blue: 224/255)
++
++    var body: some View {
++        ZStack {
++            Color.white
++            if account.settingUp {
++                setup
++            } else if let screen = account.path.last {
++                list(screen)
++            } else {
++                rows
++            }
++            if let message = account.message {
++                Color.black.opacity(0.45)
++                skeumorphic_alert(title: "YouTube", subtitle: message, dismiss_action: { account.message = nil })
++            }
++        }
++    }
++
++    private var rows: some View {
++        ScrollView {
++            VStack(spacing: 0) {
++                ForEach(menu, id: \.name) { item in
++                    Button(action: { account.choose(item.name) }) {
++                        VStack(spacing: 0) {
++                            HStack {
++                                Image(item.image).frame(width: 25, height: 43)
++                                Text(item.name).font(.custom("Helvetica Neue Bold", fixedSize: 18)).foregroundColor(.black).lineLimit(1).padding(.leading, 6)
++                                Spacer()
++                                Image("UITableNext").padding(.trailing, 12)
++                            }.padding(.leading, 15).frame(height: 43)
++                            Rectangle().fill(line).frame(height: 1)
++                        }.contentShape(Rectangle())
++                    }
++                }
++            }
++        }
++    }
++
++    private func list(_ screen: OldOSYouTubeScreen) -> some View {
++        ScrollView {
++            VStack(spacing: 0) {
++                Text(screen.title).font(.custom("Helvetica Neue Bold", fixedSize: 15)).foregroundColor(Color(red: 76/255, green: 86/255, blue: 108/255)).lineLimit(1).frame(maxWidth: .infinity).frame(height: 30).background(Color(red: 227/255, green: 231/255, blue: 236/255))
++                if account.loading {
++                    ProgressView().padding(40)
++                } else if account.entries.isEmpty {
++                    Text("Nothing Here").font(.custom("Helvetica Neue Regular", fixedSize: 16)).foregroundColor(.gray).padding(40)
++                }
++                LazyVStack(spacing: 0) {
++                    ForEach(account.entries) { entry in
++                        Button(action: { select(entry) }) { row(entry) }
++                    }
++                }
++            }
++        }
++    }
++
++    private func row(_ entry: OldOSYouTubeEntry) -> some View {
++        VStack(spacing: 0) {
++            HStack(spacing: 10) {
++                WebImage(url: entry.picture).resizable().placeholder { Color.black }.aspectRatio(contentMode: .fill)
++                    .frame(width: entry.kind == .channel ? 44 : 104, height: entry.kind == .channel ? 44 : 59).clipped()
++                VStack(alignment: .leading, spacing: 4) {
++                    Text(entry.title).font(.custom("Helvetica Neue Bold", fixedSize: 14)).foregroundColor(.black).lineLimit(2).multilineTextAlignment(.leading)
++                    if !entry.detail.isEmpty {
++                        Text(entry.detail).font(.custom("Helvetica Neue Regular", fixedSize: 13)).foregroundColor(Color(red: 103/255, green: 109/255, blue: 115/255)).lineLimit(1)
++                    }
++                }
++                Spacer(minLength: 0)
++                if entry.kind != .video { Image("UITableNext").padding(.trailing, 12) }
++            }.padding(.leading, 10).padding(.vertical, 6)
++            Rectangle().fill(line).frame(height: 1)
++        }.contentShape(Rectangle())
++    }
++
++    private func select(_ entry: OldOSYouTubeEntry) {
++        switch entry.kind {
++        case .video: oldOSStartPlayback(videoID: entry.id, selectedPlayer: $selected_video_player, showPlayer: $show_video_player, instantChange: $instant_video_change)
++        case .playlist: account.open(OldOSYouTubeScreen(title: entry.title, source: .playlist(entry.id)))
++        case .channel: account.open(OldOSYouTubeScreen(title: entry.title, source: .uploads(entry.id)))
++        }
++    }
++
++    private var setup: some View {
++        ScrollView {
++            VStack(spacing: 16) {
++                Text("One-Time Setup").font(.custom("Helvetica Neue Bold", fixedSize: 19)).foregroundColor(.black)
++                Text("Google only lets an app sign you in with a client ID. Make a free one by following the YouTube steps in your oldos-plus README, copy it, then come back here.")
++                    .font(.custom("Helvetica Neue Regular", fixedSize: 15)).foregroundColor(Color(red: 76/255, green: 86/255, blue: 108/255)).multilineTextAlignment(.center)
++                Text(account.clientID.isEmpty ? "No client ID yet" : account.clientID)
++                    .font(.custom("Helvetica Neue Regular", fixedSize: 12)).foregroundColor(.gray).multilineTextAlignment(.center)
++                tool_bar_rectangle_button(action: { account.pasteClientID() }, button_type: .blue_gray, content: "Paste Client ID")
++                tool_bar_rectangle_button(action: { account.startSignIn() }, button_type: .blue, content: "Continue to Google")
++                    .opacity(account.clientID.isEmpty ? 0.4 : 1).disabled(account.clientID.isEmpty)
++            }.padding(24)
++        }
++    }
++}
++
++/// On the Favorites tab the same button leads to the account, which lives under More.
++struct OldOSYouTubeFavoritesButton: View {
++    @ObservedObject var account = OldOSYouTubeAccount.shared
++    @Binding var selectedTab: String
++    var body: some View {
++        tool_bar_rectangle_button(action: {
++            selectedTab = "More"
++            if !account.signedIn { account.signInTapped() }
++        }, button_type: .blue_gray, content: account.signedIn ? "Account" : " Sign In ")
++    }
++}
