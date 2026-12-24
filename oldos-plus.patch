@@ -409,7 +409,7 @@ index 3e8bc0b..f708a94 100644
  	<string>To record your audio while filming a video in OldOS, please in enable microphone access.</string>
  	<key>NSPhotoLibraryAddUsageDescription</key>
 diff --git a/OldOS/OldOS/Messages.swift b/OldOS/OldOS/Messages.swift
-index 5009748..c2ac8d3 100644
+index 5009748..2c77d2e 100644
 --- a/OldOS/OldOS/Messages.swift
 +++ b/OldOS/OldOS/Messages.swift
 @@ -8,57 +8,134 @@
@@ -608,7 +608,7 @@ index 5009748..c2ac8d3 100644
              }
              
          }
-@@ -93,3 +173,1509 @@ struct Messages_Previews: PreviewProvider {
+@@ -93,3 +173,1537 @@ struct Messages_Previews: PreviewProvider {
          Messages()
      }
  }
@@ -889,9 +889,27 @@ index 5009748..c2ac8d3 100644
 +        waiting = item
 +        // A conversation that only has a name gives Shortcuts nobody to send to.
 +        guard !item.address.isEmpty else { return finish(item.id, delivery: .unconfirmed) }
-+        UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound, .badge]) { granted, _ in
-+            DispatchQueue.main.async { granted ? self.post(item) : self.finish(item.id, delivery: .unconfirmed) }
++        // Covers a permission question that never gets an answer.
++        giveUp(on: item.id, after: 60)
++        UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound, .badge]) { granted, error in
++            DispatchQueue.main.async {
++                guard self.waiting?.id == item.id else { return }
++                if granted { self.post(item) } else { self.refuse(item, reason: error?.localizedDescription) }
++            }
 +        }
++    }
++
++    private func giveUp(on id: UUID, after seconds: Double) {
++        timer?.cancel()
++        let work = DispatchWorkItem { [weak self] in self?.finish(id, delivery: .unconfirmed) }
++        timer = work
++        DispatchQueue.main.asyncAfter(deadline: .now() + seconds, execute: work)
++    }
++
++    private func refuse(_ item: Item, reason: String?) {
++        finish(item.id, delivery: .unconfirmed)
++        OldOSAlertCenter.shared.post(OldOSAlert(title: "Notifications Are Off", message: reason ?? "OldOS sends texts through a silent notification. Turn on Allow Notifications for OldOS Plus, then send your text again.",
++                                                closeTitle: "Close", openTitle: "Settings", target: .link(UIApplication.openNotificationSettingsURLString), group: "permission"))
 +    }
 +
 +    private func post(_ item: Item) {
@@ -901,10 +919,11 @@ index 5009748..c2ac8d3 100644
 +        content.body = item.body
 +        content.interruptionLevel = .passive
 +        content.threadIdentifier = OldOSOutbox.identifier
-+        UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: OldOSOutbox.identifier + item.id.uuidString, content: content, trigger: nil))
-+        let work = DispatchWorkItem { [weak self] in self?.finish(item.id, delivery: .unconfirmed) }
-+        timer = work
-+        DispatchQueue.main.asyncAfter(deadline: .now() + 20, execute: work)
++        giveUp(on: item.id, after: 20)
++        UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: OldOSOutbox.identifier + item.id.uuidString, content: content, trigger: nil)) { error in
++            guard let error else { return }
++            DispatchQueue.main.async { if self.waiting?.id == item.id { self.refuse(item, reason: error.localizedDescription) } }
++        }
 +    }
 +
 +    /// The automation's last step calls this once Send Message is done.
@@ -1369,6 +1388,7 @@ index 5009748..c2ac8d3 100644
 +    private var lastBatteryStep = 101
 +    private var calendarTimer: Timer?
 +    private var started = false
++    private var askedForNotifications = false
 +    private let leftKey = "OldOS.LeftAt"
 +
 +    func start() {
@@ -1378,7 +1398,8 @@ index 5009748..c2ac8d3 100644
 +        NotificationCenter.default.addObserver(forName: UIApplication.willResignActiveNotification, object: nil, queue: .main) { [leftKey] _ in
 +            UserDefaults.standard.set(Date(), forKey: leftKey)
 +        }
-+        NotificationCenter.default.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main) { [leftKey] _ in
++        NotificationCenter.default.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self, leftKey] _ in
++            self?.askForNotifications()
 +            guard let left = UserDefaults.standard.object(forKey: leftKey) as? Date else { return }
 +            UserDefaults.standard.set(Date(), forKey: leftKey)
 +            OldOSMessageStore.shared.announceMissed(since: left)
@@ -1396,6 +1417,13 @@ index 5009748..c2ac8d3 100644
 +        } else {
 +            events.requestAccess(to: .event) { granted, _ in ready(granted) }
 +        }
++    }
++
++    /// Asks on the first open, so OldOS Plus is in Settings > Notifications before anything depends on it.
++    private func askForNotifications() {
++        guard !askedForNotifications else { return }
++        askedForNotifications = true
++        UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound, .badge]) { _, _ in }
 +    }
 +
 +    private func checkBattery() {
