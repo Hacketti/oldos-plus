@@ -24,6 +24,29 @@ index 9e21fd3..3c99d58 100644
                                              if let url = URL(string: "itms-apps://apple.com/app/id\(id)") {
                                                  UIApplication.shared.open(url)
                                              }
+diff --git a/OldOS/OldOS/Calculator.swift b/OldOS/OldOS/Calculator.swift
+index 199cf1a..a7f3000 100644
+--- a/OldOS/OldOS/Calculator.swift
++++ b/OldOS/OldOS/Calculator.swift
+@@ -308,12 +308,14 @@ private struct RetroCalculatorKey: Identifiable {
+     // The original controller uses cell origins (4,2), pitch (78,61) in portrait;
+     // (1,3), pitch (60,40) for both landscape halves. Zero and equals span cells.
+     static func keys(scientific: Bool, width: CGFloat = 480) -> [Self] {
+-        let basic = [["mc","m+","m-","mr"],["c","+-","divide","multiply"],["7","8","9","subtract"],["4","5","6","add"],["1","2","3","="],["0","0","decimal","="]]
+-        let advanced = [["2nd","(",")","percent"],["x(-1)","x2","x3","power"],["factorial","sqrt","root","log"],["sin","cos","tan","ln"],["sinh","cosh","tanh","ex"],["rad","pi","EE","Random"]]
++        let basic: [[String]] = [["mc","m+","m-","mr"],["c","+-","divide","multiply"],["7","8","9","subtract"],["4","5","6","add"],["1","2","3","="],["0","0","decimal","="]]
++        let advanced: [[String]] = [["2nd","(",")","percent"],["x(-1)","x2","x3","power"],["factorial","sqrt","root","log"],["sin","cos","tan","ln"],["sinh","cosh","tanh","ex"],["rad","pi","EE","Random"]]
+         var result: [Self] = []
+-        for (half, rows) in (scientific ? [advanced, basic] : [basic]).enumerated() {
++        let halves: [[[String]]] = scientific ? [advanced, basic] : [basic]
++        for half in halves.indices {
++            let labels = halves[half]
+             for row in 0..<6 { for col in 0..<4 {
+-                let id = rows[row][col]
++                let id = labels[row][col]
+                 if (id == "0" && col == 1) || (id == "=" && row == 5) { continue }
+                 let w: CGFloat = scientific ? 60 : 78, h: CGFloat = scientific ? 40 : 61
+                 let columns: CGFloat = id == "0" ? 2 : 1
 diff --git a/OldOS/OldOS/Clock.swift b/OldOS/OldOS/Clock.swift
 index da2d949..2df76f6 100644
 --- a/OldOS/OldOS/Clock.swift
@@ -299,6 +322,22 @@ index 24d01f2..62d29e8 100644
  
                          VStack {
                              HStack {
+diff --git a/OldOS/OldOS/HomeScreen/Passcode.swift b/OldOS/OldOS/HomeScreen/Passcode.swift
+index d732c50..84d83a9 100644
+--- a/OldOS/OldOS/HomeScreen/Passcode.swift
++++ b/OldOS/OldOS/HomeScreen/Passcode.swift
+@@ -755,9 +755,9 @@ struct OldOSPasscodeSettingsSheet: View {
+     private func changeStep(_ next:Step) {
+         advancing = true
+         withAnimation(.easeInOut(duration:0.25)) { text = ""; failure = nil; step = next; phase += 1 }
+-        let phase = self.phase
++        let current = phase
+         DispatchQueue.main.asyncAfter(deadline:.now()+0.25) {
+-            if self.phase == phase { advancing = false }
++            if phase == current { advancing = false }
+         }
+     }
+     private func cancel() {
 diff --git a/OldOS/OldOS/Info.plist b/OldOS/OldOS/Info.plist
 index 3e8bc0b..f708a94 100644
 --- a/OldOS/OldOS/Info.plist

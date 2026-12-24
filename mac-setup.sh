@@ -8,7 +8,8 @@ REPO="Hacketti/oldos-plus"
 APP_ID="com.hacketti.oldosplus"
 COMMIT="7792e45f2c2bf12d9b2112b68b526072794627e2"
 FOLDER="$HOME/OldOS-Plus"
-PATCH_URL="${PATCH_URL:-https://raw.githubusercontent.com/$REPO/main/oldos-plus.patch}"
+# GitHub's API, because its plain file links can be several minutes out of date.
+PATCH_URL="${PATCH_URL:-https://api.github.com/repos/$REPO/contents/oldos-plus.patch?ref=main}"
 SOURCE_URL="${SOURCE_URL:-https://codeload.github.com/zzanehip/The-OldOS-Project/tar.gz/$COMMIT}"
 PROJECT="OldOS/OldOS.xcodeproj/project.pbxproj"
 
@@ -16,7 +17,16 @@ build() {
   xcodebuild build -project OldOS/OldOS.xcodeproj -scheme OldOS -configuration Release \
     -destination 'generic/platform=iOS' -derivedDataPath .check \
     -skipPackagePluginValidation -skipMacroValidation COMPILER_INDEX_STORE_ENABLE=NO \
-    CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" > build.log 2>&1
+    CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" > build.log 2>&1 &
+  local pid=$! began=$SECONDS part status=0
+  while kill -0 "$pid" 2>/dev/null; do
+    part="$(tail -c 20000 build.log 2>/dev/null | grep -oE "in target '[^']+'" | tail -1 | cut -d"'" -f2 || true)"
+    printf '\r   working for %d min %02d s, now on: %-30.30s' $(((SECONDS-began)/60)) $(((SECONDS-began)%60)) "${part:-getting ready}"
+    sleep 3
+  done
+  wait "$pid" || status=$?
+  printf '\n'
+  return "$status"
 }
 
 ios_missing() {
@@ -76,12 +86,12 @@ main() {
   fi
   tar xzf "source-$COMMIT.tar.gz" --strip-components 1
 
-  echo "Adding the new features..."
-  curl -fsSL --retry 3 -o oldos-plus.patch "$PATCH_URL"
+  curl -fsSL --retry 3 -H 'Accept: application/vnd.github.raw' -o oldos-plus.patch "$PATCH_URL"
+  echo "Adding the new features (version $(cksum < oldos-plus.patch | cut -d' ' -f1))..."
   patch -p1 --batch < oldos-plus.patch >/dev/null
   APP_ID="$APP_ID" TEAM="$team" perl -pi -e 's/com\.zrc\.mbudgetbuddy/$ENV{APP_ID}/g; s/DEVELOPMENT_TEAM = \w+;/"DEVELOPMENT_TEAM = " . ($ENV{TEAM} || "\"\"") . ";"/ge' "$PROJECT"
 
-  echo "Building. The first time takes a while, and it's normal to see nothing here..."
+  echo "Building. The part called OldOS is by far the slowest..."
   local ok=0
   build && ok=1
   if [ "$ok" = 0 ] && ios_missing; then
