@@ -79,18 +79,20 @@ To go back to Apple's message sheet, turn off **Send Inside OldOS** at the top o
 
 ## Receive texts in OldOS
 
-On iOS 27 one shortcut can hold several triggers, and OldOS ignores duplicates.
+Make two shortcuts. OldOS ignores duplicates, so it doesn't matter when a text sets off both.
 
 1. In Shortcuts, tap Library > Automation > **+**, then Automation > **Message**.
-2. **Trigger 1:** Message contains, then type a single space with the space bar. This catches any text with a space, from anyone.
-3. **Trigger 2:** add another Message trigger, change Message to **Sender**, and pick your contacts. This catches everything from them, including "ok" and emoji.
-4. Turn **Confirm Before Run** off on both.
+2. Set the trigger:
+   - **First shortcut:** Message contains, then type a single space with the space bar. This catches any text with a space, from anyone.
+   - **Second shortcut:** change Message to **Sender** and pick your contacts. This catches everything from them, including "ok" and emoji.
+3. Don't put both rules in one trigger, because then a text has to match both.
+4. Turn **Confirm Before Run** off.
 5. Add the action **Add Message to OldOS** and fill it in:
    - Message: Message
    - Phone Number: Message, then tap it and choose **Sender**
-   - Contact: Message, then tap it and choose **Name**
+   - Contact: Message, then tap it and choose **Sender**
 
-This misses only texts with no space from people who aren't in trigger 2. On iOS 26, make a separate automation for each trigger and choose Run Immediately.
+This misses only texts with no space from people who aren't in the second shortcut.
 
 ## Show notifications as iOS 4 pop-ups
 

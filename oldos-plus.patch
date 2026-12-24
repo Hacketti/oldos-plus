@@ -409,7 +409,7 @@ index 3e8bc0b..f708a94 100644
  	<string>To record your audio while filming a video in OldOS, please in enable microphone access.</string>
  	<key>NSPhotoLibraryAddUsageDescription</key>
 diff --git a/OldOS/OldOS/Messages.swift b/OldOS/OldOS/Messages.swift
-index 5009748..c0402c8 100644
+index 5009748..384daa2 100644
 --- a/OldOS/OldOS/Messages.swift
 +++ b/OldOS/OldOS/Messages.swift
 @@ -8,57 +8,134 @@
@@ -608,7 +608,7 @@ index 5009748..c0402c8 100644
              }
              
          }
-@@ -93,3 +173,1603 @@ struct Messages_Previews: PreviewProvider {
+@@ -93,3 +173,1627 @@ struct Messages_Previews: PreviewProvider {
          Messages()
      }
  }
@@ -662,6 +662,26 @@ index 5009748..c0402c8 100644
 +        if trimmed.contains("@") { return trimmed }
 +        let digits = trimmed.filter { $0.isNumber }
 +        return digits.count >= 7 ? String(digits.suffix(10)) : trimmed
++    }
++
++    /// A phone number or email address, rather than somebody's name.
++    static func isAddress(_ text: String) -> Bool {
++        text.contains("@") || (text.filter { $0.isNumber }.count >= 3 && !text.contains { $0.isLetter })
++    }
++
++    /// Sorts out what the shortcut's boxes hold. A message's "Name" in Shortcuts is its own text, and its sender can arrive as a number or a name.
++    static func sender(text: String, number: String, contact: String) -> (address: String, name: String) {
++        let first = number.trimmingCharacters(in: .whitespacesAndNewlines)
++        var second = contact.trimmingCharacters(in: .whitespacesAndNewlines)
++        if second == text { second = "" }
++        let address = isAddress(first) ? first : (isAddress(second) ? second : "")
++        let name = !second.isEmpty && !isAddress(second) ? second : (isAddress(first) ? "" : first)
++        return (address, name)
++    }
++
++    mutating func rename(_ address: String, to name: String) {
++        let key = OldOSInbox.key(address)
++        for index in conversations.indices where OldOSInbox.key(conversations[index].address) == key { conversations[index].name = name }
 +    }
 +
 +    func conversation(_ address: String) -> OldOSConversation? {
@@ -741,6 +761,10 @@ index 5009748..c0402c8 100644
 +        // Anything still marked as sending when OldOS closed never got an answer.
 +        for conversation in inbox.conversations {
 +            for message in conversation.messages where message.delivery == .sending { inbox.setDelivery(.unconfirmed, for: message.id) }
++            // Repairs threads that were named after one of their own texts.
++            if conversation.messages.contains(where: { $0.incoming && $0.body == conversation.name }) {
++                inbox.rename(conversation.address, to: OldOSMessageStore.person(at: conversation.address)?.name ?? conversation.address)
++            }
 +        }
 +    }
 +
@@ -781,12 +805,15 @@ index 5009748..c0402c8 100644
 +
 +    func receive(message: String?, number: String?, contact: String?) {
 +        let text = (message ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-+        var address = (number ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-+        var name = (contact ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-+        // Shortcuts sometimes gives a number as the name, or only one of the two.
-+        if address.isEmpty { address = OldOSMessageStore.address(forName: name) ?? name }
-+        if name.isEmpty || OldOSInbox.key(name) == OldOSInbox.key(address) { name = OldOSMessageStore.name(forAddress: address) ?? address }
-+        if address.isEmpty { address = "Unknown"; name = "Unknown" }
++        var (address, name) = OldOSInbox.sender(text: text, number: number ?? "", contact: contact ?? "")
++        if let person = address.isEmpty ? OldOSMessageStore.person(named: name) : OldOSMessageStore.person(at: address) {
++            if !person.name.isEmpty { name = person.name }
++            // Someone can text from a number or an email. Keep it all in the thread that's already there.
++            let ways = person.phoneNumbers.map { $0.value.stringValue } + person.emailAddresses.map { $0.value as String }
++            address = ways.first { inbox.conversation($0) != nil } ?? (address.isEmpty ? ways.first ?? "" : address)
++        }
++        if address.isEmpty { address = name.isEmpty ? "Unknown" : name }
++        if name.isEmpty { name = address }
 +        let body = text.isEmpty ? "Photo or attachment. Open Messages to see it." : text
 +        guard inbox.receive(body, address: address, name: name, at: Date()) else { return }
 +        save()
@@ -815,20 +842,17 @@ index 5009748..c0402c8 100644
 +        return (try? CNContactStore().unifiedContacts(matching: predicate, keysToFetch: nameKeys)) ?? []
 +    }
 +
-+    private static func address(forName name: String) -> String? {
-+        guard !name.isEmpty, OldOSInbox.key(name).contains(where: { $0.isLetter }), !name.contains("@") else { return nil }
++    private static func person(named name: String) -> CNContact? {
++        guard !name.isEmpty else { return nil }
 +        let matches = contacts(CNContact.predicateForContacts(matchingName: name))
-+        let best = matches.first { $0.name == name } ?? (matches.count == 1 ? matches[0] : nil)
-+        return best?.phoneNumbers.first?.value.stringValue ?? best?.emailAddresses.first.map { $0.value as String }
++        return matches.first { $0.name == name } ?? (matches.count == 1 ? matches[0] : nil)
 +    }
 +
-+    private static func name(forAddress address: String) -> String? {
-+        guard !address.isEmpty else { return nil }
-+        let predicate = address.contains("@")
++    private static func person(at address: String) -> CNContact? {
++        guard OldOSInbox.isAddress(address) else { return nil }
++        return contacts(address.contains("@")
 +            ? CNContact.predicateForContacts(matchingEmailAddress: address)
-+            : CNContact.predicateForContacts(matching: CNPhoneNumber(stringValue: address))
-+        let name = contacts(predicate).first?.name ?? ""
-+        return name.isEmpty ? nil : name
++            : CNContact.predicateForContacts(matching: CNPhoneNumber(stringValue: address))).first
 +    }
 +
 +    private func save() {
